@@ -4,14 +4,27 @@ Execute com:
     .venv\\Scripts\\streamlit.exe run app.py
 """
 
+import importlib
+import pathlib
+import sys
 from typing import Any, Dict, List, Optional
 
 import streamlit as st
 from streamlit_folium import st_folium
 
+_RAIZ = pathlib.Path(__file__).resolve().parent
+if str(_RAIZ) not in sys.path:
+    sys.path.insert(0, str(_RAIZ))
+importlib.invalidate_caches()
+
+import hot_deploy
+
 # Não use importlib.reload aqui: o próprio Streamlit recarrega os módulos do projeto que mudaram
 # (file watcher). Recarregar manualmente a cada execução quebrava sessões simultâneas e o deploy
 # no Streamlit Cloud (módulos trocados no meio da execução → KeyError/ImportError/AttributeError).
+# O hot_deploy só limpa sys.modules se houver defasagem real em relação aos arquivos em disco.
+hot_deploy.garantir_modulos_atualizados()
+
 from services.geocoder import geocodificar_endereco_sp
 from services.geosampa_client import (
     LOTES_EXEMPLO_SP,

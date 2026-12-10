@@ -183,11 +183,13 @@ novos caches por terreno.
     (Decreto 57.776 art. 102, VII). `circulacao_padrao(zona)` e os alertas do quadro aplicam isso.
 13. **Exemplos**: são lotes reais; para trocar/adicionar, gere `domain/lotes_exemplo.py` de novo a partir do
     GeoSampa (mesma estrutura) e atualize os nomes usados nos testes (`EX_*`).
-8. **Nunca use `importlib.reload` no `app.py`/páginas.** O Streamlit já descarrega e reimporta os
-   módulos do projeto quando um arquivo muda. O reload manual a cada execução trocava módulos no meio
-   da execução de outras sessões e quebrava o deploy no Streamlit Cloud (KeyError/ImportError/
-   AttributeError). Estado por sessão nunca em variável global de módulo (use `st.session_state`
-   ou `threading.local`, como em `ui/carregamento.py`).
+8. **Nunca use `importlib.reload` no `app.py`/páginas.** O reload manual a cada execução trocava módulos
+   no meio da execução de outras sessões e quebrava o deploy no Streamlit Cloud (KeyError/ImportError/
+   AttributeError). Para lidar com `git pull` sem reinício do processo Python no Cloud, `domain/`,
+   `services/` e `ui/` têm `__init__.py` e as entradas (`app.py`, `pages/*.py`) chamam
+   `hot_deploy.garantir_modulos_atualizados()` antes dos imports do projeto (só limpa `sys.modules`
+   quando há defasagem real em disco). Estado por sessão nunca em variável global de módulo (use
+   `st.session_state` ou `threading.local`, como em `ui/carregamento.py`).
    **Objetos na sessão sobrevivem ao deploy**: um `ResultadoTerreno` criado pela versão anterior não tem os
    campos novos (foi assim que `confirmacao_zona` derrubou o app no Cloud). `inicializar_estado()` chama
    `domain.models.completar_campos_novos` no terreno atual e no histórico; ao criar campo novo em dataclass
