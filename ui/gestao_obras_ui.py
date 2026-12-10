@@ -83,6 +83,14 @@ def _fmt_num(val: Any, sufixo: str = "", casas: int = 2) -> str:
     return f"{fmt} {sufixo}".strip()
 
 
+def _page_link_seguro(destino: str, label: str, icon: str = "") -> None:
+    """Renderiza `st.page_link` em apps multipágina, com fallback em execução isolada."""
+    try:
+        st.page_link(destino, label=label, icon=icon or None)
+    except Exception:
+        st.caption(f"{icon} {label}".strip())
+
+
 def _importar_estudo_para_repositorio(repo: ObrasRepository) -> Optional[EmpreendimentoObra]:
     """
     Constrói ou atualiza um `EmpreendimentoObra` a partir do estudo de viabilidade ativo
@@ -445,11 +453,19 @@ def renderizar_pagina_gestao_obras() -> None:
     todas_pendencias = repo.listar_pendencias()
     todos_diarios = repo.listar_diarios()
 
-    st.markdown("## Gestão de Obras e Mestre")
-    st.caption(
-        "Acompanhamento executivo da carteira de empreendimentos, mapa visual da torre por pavimento "
-        "e central de pendências e efetivo do Mestre de Obras."
-    )
+    col_tit, col_lnk = st.columns([2.2, 1.1], vertical_alignment="center")
+    with col_tit:
+        st.markdown("## Gestão de Obras e Mestre")
+        st.caption(
+            "Acompanhamento executivo da carteira de empreendimentos, mapa visual da torre por pavimento "
+            "e central de pendências e efetivo do Mestre de Obras."
+        )
+    with col_lnk:
+        _page_link_seguro(
+            "pages/4_Gerenciamento_Obras.py",
+            label="Ver Painel Geral de Todas as Obras e Andamento →",
+            icon="📊",
+        )
 
     feedback = st.session_state.pop("obras_feedback", None)
     if feedback:

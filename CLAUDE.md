@@ -52,7 +52,7 @@ Isso é verificado por `tests/test_arquitetura.py` — rode-o após qualquer mud
 | `zoning_rules.py` | Converte `legislacao_sp.QUADRO_3` em `ParametrosZoneamento` (`obter_parametros_zoneamento`) para painel/mapa |
 | `lotes_exemplo.py` | **Gerado** a partir do GeoSampa: `LOTES_EXEMPLO_SP` (lotes **reais**; o 1º é o terreno inicial do app) e `LOTES_VIZINHOS_DEMO_UTM` (vizinhos reais, clicáveis offline). Reexportados por `geosampa_client` |
 | `tabelas_dados.py` | **Gerado automaticamente** da aba DADOS da planilha (`QUADRO_2_RAW`, `QUADRO_3_RAW`, `QUADRO_4_RAW`, notas, listas). Valores em texto bruto (`'NA'`, `'28 (c)'`). Não editar à mão sem conferir a planilha |
-| `obras_models.py` | Dataclasses e constantes da Gestão de Obras (Ideia 3): `EmpreendimentoObra`, `MestreObra`, `PavimentoObra`, `PendenciaCampo`, `RegistroDiarioMestre`, `IndicadoresObra`, `ResumoMestre`, `ResumoCarteiraObras`, `STATUS_EMPREENDIMENTO`, `SERVICOS_TORRE`, `STATUS_CELULA_TORRE` |
+| `obras_models.py` | Dataclasses e constantes da Gestão de Obras (Ideia 3): `EmpreendimentoObra`, `MestreObra`, `PavimentoObra`, `PendenciaCampo`, `RegistroDiarioMestre`, `IndicadoresObra`, `ResumoMestre`, `ResumoCarteiraObras`, `LinhaAndamentoObra`, `STATUS_EMPREENDIMENTO`, `GRUPOS_FASE_OBRA`, `SERVICOS_TORRE`, `STATUS_CELULA_TORRE` |
 
 ### services/ (lógica)
 | Arquivo | Etapa | Entrada principal → Saída |
@@ -70,8 +70,8 @@ Isso é verificado por `tests/test_arquitetura.py` — rode-o após qualquer mud
 | `volumetria_engine.py` | 16 | `calcular_volumetria(geojson_terreno, QuadroAreas, IndicesLegais, frente_m=None) → ResultadoVolumetria`: um bloco 3D por pavimento (área = área construída do pavimento no quadro); embasamento até 10 m sem recuo lateral (art. 66, I; exceto zonas com recuo até 10 m no Quadro 3), torre acima de 10 m com o recuo do Quadro 3, dispensado em terreno ≤ 250 m² ou frente ≤ 10 m (art. 66, III); tudo limitado pela projeção (T.O.). Frente do lote não identificada (só avisa o recuo de frente) |
 | `aproveitamento.py` | — | `calcular_aproveitamento(EntradaAproveitamento) → ResultadoAproveitamento` (memória de cálculo com base legal; usa `legislacao_sp`) |
 | `payback.py` | — | `calcular_payback(EntradaPayback) → ResultadoPayback`; `sensibilidade_payback` |
-| `obras_engine.py` | — | `gerar_pavimentos_padrao_obra`, `inicializar_matriz_torre`, `criar_empreendimento_de_viabilidade`, `aplicar_status_em_lote`, `calcular_indicadores_obra` (avanço ponderado, conflito de equipes, inversão de sequência, saúde), `calcular_resumo_carteira`, `montar_abas_xlsx_obras` |
-| `obras_repository.py` | — | `ObrasRepository`: persistência SQLite local (`data/gestao_obras.db`), seed inicial de demonstração, bloqueio/desbloqueio de célula por pendência e backup/restore `.json` |
+| `obras_engine.py` | — | `gerar_pavimentos_padrao_obra`, `inicializar_matriz_torre`, `criar_empreendimento_de_viabilidade`, `aplicar_status_em_lote`, `calcular_indicadores_obra` (avanço ponderado, conflito de equipes, inversão de sequência, saúde), `calcular_resumo_carteira`, `montar_abas_xlsx_obras`, `classificar_grupo_fase`, `listar_andamento_todas_obras` |
+| `obras_repository.py` | — | `ObrasRepository`: persistência SQLite local (`data/gestao_obras.db`), seed inicial de demonstração (4 obras e 3 mestres), bloqueio/desbloqueio de célula por pendência e backup/restore `.json` |
 | `excel_exporter.py` | 12 | `gerar_xlsx_bytes(List[(nome_aba, linhas)]) → bytes`. Cores por tipologia automáticas: colunas cujo **cabeçalho** cita uma tipologia (`familia_tipologia`) e linhas de tabelas com coluna **"CATEGORIA"** recebem a cor de `CORES_TIPOLOGIA` |
 
 ### ui/ e entrada
@@ -80,11 +80,13 @@ Isso é verificado por `tests/test_arquitetura.py` — rode-o após qualquer mud
 | `app.py` | Página principal: sidebar de busca, mapa (`st_folium`), seleção multi-lote com clique em vizinhos, botão Desfazer (`historico_selecoes`), toda consulta dentro de `tela_de_carregamento`; chama os renderizadores na ordem: resumo → painel de viabilidade → unitário×unificado → estudo completo da planilha → tabelas geométricas |
 | `pages/2_Payback.py` | Página de payback (`ui/payback_ui.renderizar_pagina_payback`) |
 | `pages/3_Gestao_Obras.py` | Página de gestão de obras e mestre (`ui/gestao_obras_ui.renderizar_pagina_gestao_obras`) |
+| `pages/4_Gerenciamento_Obras.py` | Painel panorâmico de todas as obras e andamento (`ui/painel_obras_ui.renderizar_pagina_gerenciamento_obras`) |
 | `ui/viabilidade_ui.py` | (≈1700 linhas) Etapas 2–14 na tela: entradas, data_editor de pavimentos, todos os motores, Gantt, montagem das abas do `.xlsx` (`_montar_abas_xlsx`), envio do estudo para Gestão de Obras (`estudo_viabilidade_atual`) |
 | `ui/dashboard_cards.py` | Resumo do terreno, painel de índices, tabela unitário×unificado, tabelas geométricas; chama `aproveitamento_ui` |
 | `ui/aproveitamento_ui.py` | Formulário/resultado de `calcular_aproveitamento`; grava `session_state["aproveitamento_atual"]` |
 | `ui/payback_ui.py` | Premissas, indicadores e gráficos Altair do payback |
 | `ui/gestao_obras_ui.py` | Carteira de empreendimentos, elevação visual da torre por pavimento, atualização em lote, `data_editor` da matriz, central do mestre (pendências, carga e diário de canteiro) e exportação `.xlsx`/JSON |
+| `ui/painel_obras_ui.py` | Visão panorâmica de todas as obras: KPIs executivos, pipeline por fase, raio-X por disciplina, gráficos Altair (físico × previsto e físico × orçamento), editor em lote e link direto para a torre |
 | `ui/map_component.py` | `construir_mapa_terreno(..., lotes_vizinhos=None, aviso_carregando_ao_clicar=False)` (Folium: cotas, vértices, legenda, WMS, vizinhos clicáveis, aviso "Carregando…" no clique) |
 | `ui/zoneamento_ui.py` | `renderizar_confirmacao_zona(resultado)` (logo após o resumo): zona, status, % do lote, avisos e tabela dos três mapas |
 | `ui/carregamento.py` | `reservar_area_carregamento()` (1ª linha do `main`) e `with tela_de_carregamento(titulo) as progresso:` — camada que bloqueia a página com barra de progresso; `sub_progresso` mapeia subetapas |
@@ -108,7 +110,7 @@ Busca (SQL/endereço/coord/clique)
                  ├─ calcular_quadro_luops, calcular_anexos
                  ├─ calcular_agua_e_populacao → calcular_trafego_elevadores
                  ├─ calcular_desnivel_reservatorios
-                 ├─ calcular_retorno_financeiro_e_cronograma → session_state["estudo_viabilidade_atual"] → página Gestão de Obras
+                 ├─ calcular_retorno_financeiro_e_cronograma → session_state["estudo_viabilidade_atual"] → Gestão / Gerenciamento de Obras
                  ├─ calcular_previa_eletrica
                  ├─ gerar_xlsx_bytes (download)
                  └─ Etapa 16: calcular_volumetria → renderizar_volumetria (3D no mapa)
@@ -124,7 +126,7 @@ Detalhamento célula a célula da planilha: `PLANO_CONEXAO_GEOSAMPA_CALCULOS.md`
 `(ResultadoTerreno, vizinhos)`), `lotes_vizinhos` (feições reais ao redor; `None` = demo),
 `acao_clique_mapa`, `viab_df_tipologias`, `viab_tipologias_assinatura`, `viab_versao_matriz`,
 `viab_versao_tipologias`, `estudo_viabilidade_atual`, `obras_emp_foco_id`,
-`obras_versao_matriz`, `obras_feedback`.
+`obras_versao_matriz`, `obras_feedback`, `painel_versao_editor`, `painel_feedback`.
 **Matriz/tipologias**: troque a matriz sempre por `_definir_matriz(df)` em `viabilidade_ui` — ela incrementa
 `viab_versao_matriz`, que faz parte da `key` do `data_editor`; sem isso o editor reaplica edições antigas
 (por índice de linha) sobre a matriz nova. A matriz é refeita quando a assinatura das tipologias muda.

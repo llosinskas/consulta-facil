@@ -10,10 +10,12 @@ from typing import Any, Dict, List, Optional, Tuple
 from uuid import uuid4
 
 from domain.obras_models import (
+    GRUPOS_FASE_OBRA,
     SERVICOS_TORRE,
     STATUS_CELULA_TORRE,
     EmpreendimentoObra,
     IndicadoresObra,
+    LinhaAndamentoObra,
     MestreObra,
     PavimentoObra,
     PendenciaCampo,
@@ -805,3 +807,144 @@ def montar_abas_xlsx_obras(
         ("MATRIZ TORRE", linhas_matriz),
         ("PENDÊNCIAS MESTRE", linhas_pend),
     ]
+
+
+def classificar_grupo_fase(status_empreendimento: str) -> str:
+    """Agrupa o status detalhado do empreendimento nas 4 macro-fases do painel panorâmico."""
+    st = (status_empreendimento or "").strip()
+    if st in ("Estudo / Viabilidade", "Aprovação & Projetos", "Pré-Obra / Canteiro"):
+        return GRUPOS_FASE_OBRA[0]
+    if st in ("Em Obra — Infra & Fundação", "Em Obra — Superestrutura"):
+        return GRUPOS_FASE_OBRA[1]
+    if st in ("Em Obra — Acabamentos", "Vistoria & Habite-se"):
+        return GRUPOS_FASE_OBRA[2]
+    return GRUPOS_FASE_OBRA[3]
+
+
+def listar_andamento_todas_obras(
+    empreendimentos: List[EmpreendimentoObra],
+    mestres: List[MestreObra],
+    pendencias: List[PendenciaCampo],
+    diarios: List[RegistroDiarioMestre],
+    filtro_texto: str = "",
+    filtro_grupo_fase: str = "Todos",
+    filtro_saude: str = "Todas",
+    filtro_mestre: str = "Todos",
+    ordenacao: str = "criticas",
+) -> List[LinhaAndamentoObra]:
+    """
+    Constrói a visão consolidada e filtrada do andamento físico, por disciplina e financeiro
+    de todas as obras da carteira.
+    """
+    mestres_por_id = {m.id: m.nome for m in mestres}
+
+    ultimo_diario_por_emp: Dict[str, RegistroDiarioMestre] = {}
+    for d in diarios:
+        ant = ultimo_diario_por_emp.get(d.empreendimento_id)
+        if ant is None or d.data_registro >= ant.data_registro:
+            ultimo_diario_por_emp[d.empreendimento_id] = d
+
+    texto_q = (filtro_texto or "").strip().lower()
+    grupo_q = (filtro_grupo_fase or "Todos").strip()
+    saude_q = (filtro_saude or "Todas").strip()
+    mestre_q = (filtro_mestre or "Todos").strip()
+
+    linhas: List[LinhaAndamentoObra] = []
+    for emp in empreendimentos:
+        ind = calcular_indicadores_obra(emp, pendencias)
+        grupo_fase = classificar_grupo_fase(emp.status_empreendimento)
+        mestre_nome = (emp.mestre_nome or "").strip() or mestres_por_id.get(emp.mestre_id or "", "")
+
+        if grupo_q and grupo_q != "Todos" and grupo_fase != grupo_q:
+            continue
+        if saude_q and saude_q not in ("Todas", "Todos") and ind.saude != saude_q:
+            continue
+        if mestre_q and mestre_q != "Todos" and mestre_nome.lower() != mestre_q.lower():
+            continue
+        if texto_q:
+            campos_busca = " ".join(
+                [
+                    emp.nome or "",
+                    emp.endereco or "",
+                    emp.sqls or "",
+                    emp.zona or "",
+                    mestre_nome,
+                    emp.engenheiro_responsavel or "",
+                    emp.status_empreendimento or "",
+                ]
+            ).lower()
+            if texto_q not in campos_busca:
+                continue
+
+        diario_recente = ultimo_diario_por_emp.get(emp.id)
+        efetivo_atual = (
+            max(0, diario_recente.qtd_pedreiros)
+            + max(0, diario_recente.qtd_serventes)
+            + max(0, diario_recente.qtd_empreiteiros)
+            if diario_recente is not None
+            else 0
+        )
+
+        consumo_orc = (
+            round((max(0.0, emp.custo_realizado_rs) / emp.orcamento_obra_rs) * 100.0, 1)
+            if emp.orcamento_obra_rs > 0
+            else 0.0
+        )
+        desvio_custo_fisico = round(consumo_orc - ind.avanco_fisico_pct, 1)
+
+        matriz = inicializar_matriz_torre(emp.pavimentos, emp.matriz_status)
+        servicos_prob: List[str] = []
+        for cod_srv, _, _ in SERVICOS_TORRE:
+            if any(linha.get(cod_srv) == "PROBLEMA" for linha in matriz.values()):
+                servicos_prob.append(cod_srv)
+
+        linhas.append(
+            LinhaAndamentoObra(
+                empreendimento_id=emp.id,
+                nome=emp.nome,
+                endereco=emp.endereco,
+                sqls=emp.sqls,
+                zona=emp.zona,
+                sistema_construtivo=emp.sistema_construtivo,
+                status_empreendimento=emp.status_empreendimento,
+                grupo_fase=grupo_fase,
+                mestre_nome=mestre_nome,
+                engenheiro_responsavel=emp.engenheiro_responsavel,
+                saude=ind.saude,
+                avanco_fisico_pct=ind.avanco_fisico_pct,
+                avanco_previsto_pct=ind.avanco_previsto_pct,
+                desvio_prazo_pct=ind.desvio_prazo_pct,
+                consumo_orcamento_pct=consumo_orc,
+                desvio_custo_fisico_pct=desvio_custo_fisico,
+                mes_atual_obra=int(emp.mes_atual_obra),
+                prazo_obra_meses=max(1, int(emp.prazo_obra_meses)),
+                orcamento_obra_rs=float(emp.orcamento_obra_rs),
+                custo_realizado_rs=float(emp.custo_realizado_rs),
+                pavimento_frente_atual=ind.pavimento_frente_atual,
+                total_pavimentos=len(emp.pavimentos),
+                total_unidades=int(emp.total_unidades),
+                area_construida_m2=float(emp.area_construida_m2),
+                pendencias_abertas=ind.pendencias_abertas,
+                pendencias_criticas=ind.pendencias_criticas,
+                celulas_problema=ind.celulas_problema,
+                efetivo_atual=efetivo_atual,
+                avanco_por_servico=dict(ind.avanco_por_servico),
+                servicos_com_problema=servicos_prob,
+                alertas=list(ind.alertas),
+            )
+        )
+
+    ord_key = (ordenacao or "criticas").strip()
+    if ord_key == "maior_avanco":
+        linhas.sort(key=lambda x: (-x.avanco_fisico_pct, x.nome.lower()))
+    elif ord_key == "menor_avanco":
+        linhas.sort(key=lambda x: (x.avanco_fisico_pct, x.nome.lower()))
+    elif ord_key == "maior_orcamento":
+        linhas.sort(key=lambda x: (-x.orcamento_obra_rs, x.nome.lower()))
+    elif ord_key == "nome":
+        linhas.sort(key=lambda x: x.nome.lower())
+    else:
+        prioridade_saude = {"Atrasado / Bloqueado": 0, "Atenção": 1, "No Prazo": 2}
+        linhas.sort(key=lambda x: (prioridade_saude.get(x.saude, 3), x.desvio_prazo_pct, x.nome.lower()))
+
+    return linhas

@@ -67,6 +67,8 @@ CONTRATOS = {
         "calcular_indicadores_obra": ["emp", "pendencias"],
         "calcular_resumo_carteira": ["empreendimentos", "mestres", "pendencias", "diarios"],
         "montar_abas_xlsx_obras": ["empreendimentos", "mestres", "pendencias", "diarios"],
+        "classificar_grupo_fase": ["status_empreendimento"],
+        "listar_andamento_todas_obras": ["empreendimentos", "mestres", "pendencias", "diarios"],
     },
     "services.obras_repository": {
         "ObrasRepository": ["db_path"],

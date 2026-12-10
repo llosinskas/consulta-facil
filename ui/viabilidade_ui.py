@@ -2010,6 +2010,11 @@ def renderizar_estudo_completo_planilha(resultado: ResultadoTerreno) -> None:
                 label="Abrir Gestão de Obras e Mestre →",
                 icon="🏗️",
             )
+            st.page_link(
+                "pages/4_Gerenciamento_Obras.py",
+                label="Ver Todas as Obras e Andamento →",
+                icon="📊",
+            )
 
     # -----------------------------------------------------------------------
     # ETAPA 16: Volume aproximado do edifício no mapa (3D)

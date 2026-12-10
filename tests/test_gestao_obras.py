@@ -13,6 +13,7 @@ from streamlit.testing.v1 import AppTest
 
 from domain.lotes_exemplo import LOTES_EXEMPLO_SP
 from domain.obras_models import (
+    GRUPOS_FASE_OBRA,
     SERVICOS_TORRE,
     EmpreendimentoObra,
     MestreObra,
@@ -27,9 +28,11 @@ from services.obras_engine import (
     aplicar_status_em_lote,
     calcular_indicadores_obra,
     calcular_resumo_carteira,
+    classificar_grupo_fase,
     criar_empreendimento_de_viabilidade,
     gerar_pavimentos_padrao_obra,
     inicializar_matriz_torre,
+    listar_andamento_todas_obras,
     montar_abas_xlsx_obras,
 )
 from services.obras_repository import ObrasRepository
@@ -207,6 +210,68 @@ class TestObrasEngine(unittest.TestCase):
         self.assertEqual(resumo.carga_por_mestre[0].frentes_com_mestre, 1)
         self.assertEqual(resumo.carga_por_mestre[0].efetivo_ultimo_registro, 12)
 
+    def test_classificar_grupo_fase_e_listar_andamento_todas_obras(self) -> None:
+        self.assertEqual(classificar_grupo_fase("Estudo / Viabilidade"), GRUPOS_FASE_OBRA[0])
+        self.assertEqual(classificar_grupo_fase("Pré-Obra / Canteiro"), GRUPOS_FASE_OBRA[0])
+        self.assertEqual(classificar_grupo_fase("Em Obra — Infra & Fundação"), GRUPOS_FASE_OBRA[1])
+        self.assertEqual(classificar_grupo_fase("Em Obra — Superestrutura"), GRUPOS_FASE_OBRA[1])
+        self.assertEqual(classificar_grupo_fase("Em Obra — Acabamentos"), GRUPOS_FASE_OBRA[2])
+        self.assertEqual(classificar_grupo_fase("Vistoria & Habite-se"), GRUPOS_FASE_OBRA[2])
+        self.assertEqual(classificar_grupo_fase("Concluído / Entregue"), GRUPOS_FASE_OBRA[3])
+        self.assertEqual(classificar_grupo_fase("Paralisado"), GRUPOS_FASE_OBRA[3])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo = ObrasRepository(db_path=pathlib.Path(tmpdir) / "andamento.db")
+            repo.garantir_dados_exemplo()
+            emps = repo.listar_empreendimentos()
+            mestres = repo.listar_mestres()
+            pends = repo.listar_pendencias()
+            diarios = repo.listar_diarios()
+
+            # Ordenação padrão ("criticas"): Vila Mariana (bloqueada) vem antes das demais
+            linhas = listar_andamento_todas_obras(emps, mestres, pends, diarios, ordenacao="criticas")
+            self.assertEqual(len(linhas), 4)
+            self.assertEqual(linhas[0].empreendimento_id, "emp_demo_vila_mariana")
+            self.assertEqual(linhas[0].saude, "Atrasado / Bloqueado")
+            self.assertIn("instalacoes", linhas[0].servicos_com_problema)
+
+            # Verifica cálculo financeiro (consumo_orcamento_pct e desvio_custo_fisico_pct)
+            vm = linhas[0]
+            self.assertAlmostEqual(vm.consumo_orcamento_pct, round((6420000.0 / 12550000.0) * 100.0, 1), places=1)
+            self.assertAlmostEqual(vm.desvio_custo_fisico_pct, round(vm.consumo_orcamento_pct - vm.avanco_fisico_pct, 1), places=1)
+            self.assertEqual(vm.efetivo_atual, 32)
+
+            # Ordenação por maior avanço coloca Perdizes (~86%) em primeiro
+            linhas_av = listar_andamento_todas_obras(emps, mestres, pends, diarios, ordenacao="maior_avanco")
+            self.assertEqual(linhas_av[0].empreendimento_id, "emp_demo_perdizes")
+            self.assertEqual(linhas_av[-1].empreendimento_id, "emp_demo_madalena")
+
+            # Ordenação por menor avanço e por maior orçamento e nome
+            linhas_min = listar_andamento_todas_obras(emps, mestres, pends, diarios, ordenacao="menor_avanco")
+            self.assertEqual(linhas_min[0].empreendimento_id, "emp_demo_madalena")
+            linhas_orc = listar_andamento_todas_obras(emps, mestres, pends, diarios, ordenacao="maior_orcamento")
+            self.assertEqual(linhas_orc[0].empreendimento_id, "emp_demo_vila_mariana")
+            linhas_nome = listar_andamento_todas_obras(emps, mestres, pends, diarios, ordenacao="nome")
+            self.assertEqual(linhas_nome[0].nome, "Edifício Pinheiros Studios")
+
+            # Filtros: texto, macro-fase, saúde e mestre
+            self.assertEqual(
+                len(listar_andamento_todas_obras(emps, mestres, pends, diarios, filtro_texto="perdizes")),
+                1,
+            )
+            self.assertEqual(
+                len(listar_andamento_todas_obras(emps, mestres, pends, diarios, filtro_grupo_fase="Infra & Estrutura")),
+                2,
+            )
+            self.assertEqual(
+                len(listar_andamento_todas_obras(emps, mestres, pends, diarios, filtro_saude="Atrasado / Bloqueado")),
+                1,
+            )
+            self.assertEqual(
+                len(listar_andamento_todas_obras(emps, mestres, pends, diarios, filtro_mestre="Mestre Roberto Silva")),
+                2,
+            )
+
 
 class TestObrasRepositoryEExportacao(unittest.TestCase):
     def test_crud_bloqueio_celula_seed_e_backup_json(self) -> None:
@@ -214,12 +279,13 @@ class TestObrasRepositoryEExportacao(unittest.TestCase):
             db_file = pathlib.Path(tmpdir) / "obras_teste.db"
             repo = ObrasRepository(db_path=db_file)
 
-            # Seed inicial ocorre uma única vez
+            # Seed inicial ocorre uma única vez (4 obras e 3 mestres)
             self.assertTrue(repo.garantir_dados_exemplo())
             self.assertFalse(repo.garantir_dados_exemplo())
 
             emps = repo.listar_empreendimentos()
-            self.assertEqual(len(emps), 2)
+            self.assertEqual(len(emps), 4)
+            self.assertEqual(len(repo.listar_mestres()), 3)
             emp_vm = repo.obter_empreendimento("emp_demo_vila_mariana")
             self.assertIsNotNone(emp_vm)
             assert emp_vm is not None
@@ -272,13 +338,13 @@ class TestObrasRepositoryEExportacao(unittest.TestCase):
             repo2 = ObrasRepository(db_path=pathlib.Path(tmpdir) / "obras_restore.db")
             qtd, erros = repo2.importar_backup_json(backup_txt)
             self.assertEqual(erros, [])
-            self.assertGreaterEqual(qtd, 6)
-            self.assertEqual(len(repo2.listar_empreendimentos()), 2)
-            self.assertEqual(len(repo2.listar_mestres()), 2)
+            self.assertGreaterEqual(qtd, 10)
+            self.assertEqual(len(repo2.listar_empreendimentos()), 4)
+            self.assertEqual(len(repo2.listar_mestres()), 3)
 
             # Remoção em cascata de pendências e diários
             repo2.remover_empreendimento("emp_demo_pinheiros")
-            self.assertEqual(len(repo2.listar_empreendimentos()), 1)
+            self.assertEqual(len(repo2.listar_empreendimentos()), 3)
             self.assertEqual(repo2.listar_pendencias("emp_demo_pinheiros"), [])
             self.assertEqual(repo2.listar_diarios("emp_demo_pinheiros"), [])
 
@@ -302,6 +368,35 @@ class TestPaginaGestaoObrasAppTest(unittest.TestCase):
                 emp = repo.obter_empreendimento("emp_demo_vila_mariana")
                 assert emp is not None
                 self.assertEqual(emp.matriz_status["Ático / Cobertura"]["estrutura"], "COM_MESTRE")
+
+    def test_renderizacao_pagina_gerenciamento_todas_obras(self) -> None:
+        raiz = pathlib.Path(__file__).resolve().parent.parent
+        pagina_panoramica = raiz / "pages" / "4_Gerenciamento_Obras.py"
+        app_path = raiz / "app.py"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_tmp = pathlib.Path(tmpdir) / "apptest_painel.db"
+            with patch("services.obras_repository.DEFAULT_DB_PATH", db_tmp):
+                # Renderização direta da página 4
+                at = AppTest.from_file(str(pagina_panoramica)).run(timeout=25)
+                self.assertEqual(list(at.exception), [])
+                titulos = [m.value for m in at.markdown]
+                self.assertTrue(any("Gerenciamento de Obras — Visão Geral da Carteira" in t for t in titulos))
+
+                # Fluxo multipágina a partir de app.py -> switch_page para painel e abertura da torre
+                at_mp = AppTest.from_file(str(app_path)).run(timeout=25)
+                self.assertEqual(list(at_mp.exception), [])
+                at_mp.switch_page("pages/4_Gerenciamento_Obras.py").run(timeout=25)
+                self.assertEqual(list(at_mp.exception), [])
+                self.assertTrue(
+                    any("Gerenciamento de Obras — Visão Geral da Carteira" in m.value for m in at_mp.markdown)
+                )
+
+                # Seleciona obra e navega para a Matriz da Torre via botão dedicado
+                at_mp.button(key="painel_btn_abrir_torre").click().run(timeout=25)
+                self.assertEqual(list(at_mp.exception), [])
+                self.assertTrue(
+                    any("Gestão de Obras e Mestre" in m.value for m in at_mp.markdown)
+                )
 
     def test_integracao_app_enviar_estudo_para_obras(self) -> None:
         raiz = pathlib.Path(__file__).resolve().parent.parent

@@ -18,6 +18,13 @@ STATUS_EMPREENDIMENTO: Tuple[str, ...] = (
     "Paralisado",
 )
 
+GRUPOS_FASE_OBRA: Tuple[str, ...] = (
+    "Estudo & Pré-Obra",
+    "Infra & Estrutura",
+    "Acabamentos & Vistoria",
+    "Entregues / Paralisadas",
+)
+
 # (codigo, rotulo_exibicao, peso_percentual_no_pavimento) — soma = 100.0
 SERVICOS_TORRE: List[Tuple[str, str, float]] = [
     ("estrutura", "Estrutura", 26.0),
@@ -193,3 +200,38 @@ class ResumoCarteiraObras:
     efetivo_campo_total: int
     indicadores_por_obra: Dict[str, IndicadoresObra] = field(default_factory=dict)
     carga_por_mestre: List[ResumoMestre] = field(default_factory=list)
+
+
+@dataclass
+class LinhaAndamentoObra:
+    empreendimento_id: str
+    nome: str
+    endereco: str
+    sqls: str
+    zona: str
+    sistema_construtivo: str
+    status_empreendimento: str
+    grupo_fase: str
+    mestre_nome: str
+    engenheiro_responsavel: str
+    saude: str
+    avanco_fisico_pct: float
+    avanco_previsto_pct: float
+    desvio_prazo_pct: float
+    consumo_orcamento_pct: float
+    desvio_custo_fisico_pct: float
+    mes_atual_obra: int
+    prazo_obra_meses: int
+    orcamento_obra_rs: float
+    custo_realizado_rs: float
+    pavimento_frente_atual: str
+    total_pavimentos: int
+    total_unidades: int
+    area_construida_m2: float
+    pendencias_abertas: int
+    pendencias_criticas: int
+    celulas_problema: int
+    efetivo_atual: int
+    avanco_por_servico: Dict[str, float] = field(default_factory=dict)
+    servicos_com_problema: List[str] = field(default_factory=list)
+    alertas: List[str] = field(default_factory=list)

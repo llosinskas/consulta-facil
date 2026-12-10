@@ -337,8 +337,16 @@ class ObrasRepository:
             especialidade="Fundação, Contenção e Estrutura",
             observacoes="Especialista em subsolos e concreto armado.",
         )
+        m_marcos = MestreObra(
+            id="mestre_marcos",
+            nome="Mestre Marcos Oliveira",
+            telefone="(11) 99155-4420",
+            especialidade="Acabamentos, Fachada e Entrega",
+            observacoes="Coordena frentes de revestimento, pintura e vistoria.",
+        )
         self.salvar_mestre(m_joao)
         self.salvar_mestre(m_roberto)
+        self.salvar_mestre(m_marcos)
 
         # Obra 1: Residencial Vila Mariana — Torre A (~50% físico, ritmo escalonado)
         pavs_vm = gerar_pavimentos_padrao_obra(
@@ -502,8 +510,130 @@ class ObrasRepository:
             atualizado_em="2026-12-09 16:45",
         )
 
+        # Obra 3: Horizonte Perdizes Residence (~86% físico, Acabamentos)
+        pavs_per = gerar_pavimentos_padrao_obra(
+            num_subsolos=1,
+            incluir_terreo=True,
+            num_pav_tipo=6,
+            incluir_atico=True,
+            area_laje_m2=360.0,
+            uh_por_tipo=4,
+        )
+        matriz_per = inicializar_matriz_torre(pavs_per)
+        for pav_concl in ("1º Subsolo", "Térreo", "1º Pav. Tipo", "2º Pav. Tipo"):
+            matriz_per[pav_concl].update({cod: "CONCLUIDO" for cod in matriz_per[pav_concl]})
+        matriz_per["3º Pav. Tipo"].update(
+            {
+                "estrutura": "CONCLUIDO",
+                "vedacao": "CONCLUIDO",
+                "instalacoes": "CONCLUIDO",
+                "estanqueidade": "CONCLUIDO",
+                "revestimentos": "CONCLUIDO",
+                "acabamento_final": "COM_MESTRE",
+                "vistoria_mestre": "PENDENTE",
+            }
+        )
+        matriz_per["4º Pav. Tipo"].update(
+            {
+                "estrutura": "CONCLUIDO",
+                "vedacao": "CONCLUIDO",
+                "instalacoes": "CONCLUIDO",
+                "estanqueidade": "CONCLUIDO",
+                "revestimentos": "VISTORIA",
+            }
+        )
+        matriz_per["5º Pav. Tipo"].update(
+            {
+                "estrutura": "CONCLUIDO",
+                "vedacao": "CONCLUIDO",
+                "instalacoes": "CONCLUIDO",
+                "estanqueidade": "CONCLUIDO",
+                "revestimentos": "COM_MESTRE",
+            }
+        )
+        matriz_per["6º Pav. Tipo"].update(
+            {
+                "estrutura": "CONCLUIDO",
+                "vedacao": "CONCLUIDO",
+                "instalacoes": "CONCLUIDO",
+                "estanqueidade": "COM_MESTRE",
+            }
+        )
+        matriz_per["Ático / Cobertura"].update(
+            {
+                "estrutura": "CONCLUIDO",
+                "vedacao": "CONCLUIDO",
+                "instalacoes": "COM_MESTRE",
+            }
+        )
+
+        emp_per = EmpreendimentoObra(
+            id="emp_demo_perdizes",
+            nome="Horizonte Perdizes Residence",
+            endereco="Rua Cardoso de Almeida, 1120 — Perdizes, São Paulo/SP",
+            sqls="022.041.0033",
+            zona="ZM",
+            sistema_construtivo="Alvenaria Estrutural",
+            status_empreendimento="Em Obra — Acabamentos",
+            mestre_id=m_marcos.id,
+            mestre_nome=m_marcos.nome,
+            engenheiro_responsavel="Eng. Camila Ferreira",
+            area_terreno_m2=720.0,
+            area_construida_m2=3042.0,
+            total_unidades=24,
+            orcamento_obra_rs=9800000.0,
+            custo_realizado_rs=8150000.0,
+            vgv_previsto_rs=24500000.0,
+            prazo_obra_meses=22,
+            mes_atual_obra=19,
+            pavimentos=pavs_per,
+            matriz_status=matriz_per,
+            observacoes="Pintura e vistoria em andamento nos pavimentos inferiores; preparação para Habite-se.",
+            atualizado_em="2026-12-09 18:00",
+        )
+
+        # Obra 4: Vila Madalena Boutique Lofts (~4% físico, Pré-Obra / Canteiro)
+        pavs_mad = gerar_pavimentos_padrao_obra(
+            num_subsolos=1,
+            incluir_terreo=True,
+            num_pav_tipo=4,
+            incluir_atico=True,
+            area_laje_m2=280.0,
+            uh_por_tipo=4,
+        )
+        matriz_mad = inicializar_matriz_torre(pavs_mad)
+        matriz_mad["1º Subsolo"].update({"estrutura": "COM_MESTRE"})
+        matriz_mad["Térreo"].update({"estrutura": "COM_MESTRE"})
+
+        emp_mad = EmpreendimentoObra(
+            id="emp_demo_madalena",
+            nome="Vila Madalena Boutique Lofts",
+            endereco="Rua Girassol, 610 — Vila Madalena, São Paulo/SP",
+            sqls="045.019.0009",
+            zona="ZEU",
+            sistema_construtivo="Concreto Moldado in Loco",
+            status_empreendimento="Pré-Obra / Canteiro",
+            mestre_id=m_roberto.id,
+            mestre_nome=m_roberto.nome,
+            engenheiro_responsavel="Eng. Rafael Andrade",
+            area_terreno_m2=520.0,
+            area_construida_m2=1806.0,
+            total_unidades=16,
+            orcamento_obra_rs=6400000.0,
+            custo_realizado_rs=380000.0,
+            vgv_previsto_rs=16900000.0,
+            prazo_obra_meses=18,
+            mes_atual_obra=1,
+            pavimentos=pavs_mad,
+            matriz_status=matriz_mad,
+            observacoes="Instalação de canteiro, tapume e início da contenção periférica.",
+            atualizado_em="2026-12-09 15:10",
+        )
+
         self.salvar_empreendimento(emp_vm, ordem_exibicao=1)
         self.salvar_empreendimento(emp_pin, ordem_exibicao=2)
+        self.salvar_empreendimento(emp_per, ordem_exibicao=3)
+        self.salvar_empreendimento(emp_mad, ordem_exibicao=4)
 
         pendencias_demo = [
             PendenciaCampo(
@@ -580,6 +710,28 @@ class ObrasRepository:
                 qtd_serventes=7,
                 qtd_empreiteiros=6,
                 resumo_atividades="Armação e fôrma da laje do 3º pav., impermeabilização de poço no 1º Subsolo.",
+            ),
+            RegistroDiarioMestre(
+                id="diario_demo_3",
+                empreendimento_id=emp_per.id,
+                data_registro="2026-12-09",
+                mestre_nome=m_marcos.nome,
+                clima="☀️ Sol",
+                qtd_pedreiros=10,
+                qtd_serventes=6,
+                qtd_empreiteiros=12,
+                resumo_atividades="Assentamento de porcelanato no 5º pav., pintura acrílica no 3º pav. e comissionamento.",
+            ),
+            RegistroDiarioMestre(
+                id="diario_demo_4",
+                empreendimento_id=emp_mad.id,
+                data_registro="2026-12-09",
+                mestre_nome=m_roberto.nome,
+                clima="⛅ Nublado",
+                qtd_pedreiros=4,
+                qtd_serventes=5,
+                qtd_empreiteiros=3,
+                resumo_atividades="Montagem de canteiro, locação de gabarito e perfuração das estacas iniciais.",
             ),
         ]
         for d in diarios_demo:
