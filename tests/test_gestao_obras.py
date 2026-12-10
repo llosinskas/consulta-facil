@@ -42,6 +42,7 @@ from services.quadro_areas_engine import (
 )
 from services.spatial_analyzer import processar_terreno_completo
 from services.viabilidade_bridge import calcular_indices_legais, extrair_entrada_geo
+from ui.styles import anel_progresso_svg, iniciais_nome
 
 
 class TestObrasEngine(unittest.TestCase):
@@ -380,23 +381,70 @@ class TestPaginaGestaoObrasAppTest(unittest.TestCase):
                 at = AppTest.from_file(str(pagina_panoramica)).run(timeout=25)
                 self.assertEqual(list(at.exception), [])
                 titulos = [m.value for m in at.markdown]
-                self.assertTrue(any("Gerenciamento de Obras — Visão Geral da Carteira" in t for t in titulos))
+                self.assertTrue(any("Gerenciamento de Obras" in t for t in titulos))
 
                 # Fluxo multipágina a partir de app.py -> switch_page para painel e abertura da torre
                 at_mp = AppTest.from_file(str(app_path)).run(timeout=25)
                 self.assertEqual(list(at_mp.exception), [])
                 at_mp.switch_page("pages/4_Gerenciamento_Obras.py").run(timeout=25)
                 self.assertEqual(list(at_mp.exception), [])
-                self.assertTrue(
-                    any("Gerenciamento de Obras — Visão Geral da Carteira" in m.value for m in at_mp.markdown)
-                )
+                self.assertTrue(any("Gerenciamento de Obras" in m.value for m in at_mp.markdown))
 
-                # Seleciona obra e navega para a Matriz da Torre via botão dedicado
-                at_mp.button(key="painel_btn_abrir_torre").click().run(timeout=25)
+                # Abre a Matriz da Torre diretamente pelo botão do cartão da obra
+                at_mp.button(key="painel_abrir_emp_demo_vila_mariana").click().run(timeout=25)
                 self.assertEqual(list(at_mp.exception), [])
-                self.assertTrue(
-                    any("Gestão de Obras e Mestre" in m.value for m in at_mp.markdown)
-                )
+                self.assertTrue(any("Gestão de Obras e Mestre" in m.value for m in at_mp.markdown))
+
+    def test_editar_e_apagar_obra_pelos_botoes_do_painel(self) -> None:
+        raiz = pathlib.Path(__file__).resolve().parent.parent
+        pagina_panoramica = raiz / "pages" / "4_Gerenciamento_Obras.py"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_tmp = pathlib.Path(tmpdir) / "apptest_edit_del.db"
+            with patch("services.obras_repository.DEFAULT_DB_PATH", db_tmp):
+                at = AppTest.from_file(str(pagina_panoramica)).run(timeout=25)
+                self.assertEqual(list(at.exception), [])
+
+                # Edita a obra via botão ✏️ Editar e modal
+                at.button(key="painel_editar_emp_demo_pinheiros").click().run(timeout=25)
+                self.assertEqual(list(at.exception), [])
+                at.text_input(key="dlg_ed_nome").set_value("Pinheiros Editado").run(timeout=25)
+                at.button(key="dlg_ed_salvar").click().run(timeout=25)
+                self.assertEqual(list(at.exception), [])
+
+                repo = ObrasRepository(db_path=db_tmp)
+                emp_editada = repo.obter_empreendimento("emp_demo_pinheiros")
+                assert emp_editada is not None
+                self.assertEqual(emp_editada.nome, "Pinheiros Editado")
+
+                # Apaga uma obra via botão 🗑️ Apagar e modal de confirmação
+                at.button(key="painel_apagar_emp_demo_madalena").click().run(timeout=25)
+                self.assertEqual(list(at.exception), [])
+                at.button(key="dlg_del_confirmar").click().run(timeout=25)
+                self.assertEqual(list(at.exception), [])
+
+                self.assertEqual(len(repo.listar_empreendimentos()), 3)
+                self.assertIsNone(repo.obter_empreendimento("emp_demo_madalena"))
+
+                # Cria uma nova obra pelo botão + Nova Obra e modal
+                at.button(key="painel_btn_nova_obra").click().run(timeout=25)
+                self.assertEqual(list(at.exception), [])
+                at.text_input(key="dlg_nova_nome").set_value("Residencial Jardins Novo").run(timeout=25)
+                at.button(key="dlg_nova_salvar").click().run(timeout=25)
+                self.assertEqual(list(at.exception), [])
+                self.assertEqual(len(repo.listar_empreendimentos()), 4)
+                self.assertTrue(any(e.nome == "Residencial Jardins Novo" for e in repo.listar_empreendimentos()))
+
+    def test_helpers_visuais_cartao_moderno(self) -> None:
+        self.assertEqual(iniciais_nome("Mestre João Carlos"), "JC")
+        self.assertEqual(iniciais_nome("Eng. Camila Ferreira"), "CF")
+        self.assertEqual(iniciais_nome("Sem mestre"), "--")
+        self.assertEqual(iniciais_nome(""), "--")
+        self.assertEqual(iniciais_nome("Carlos"), "CA")
+
+        svg = anel_progresso_svg(65.0, "#2563eb", tamanho=52)
+        self.assertIn("<svg", svg)
+        self.assertIn("#2563eb", svg)
+        self.assertIn("stroke-dasharray", svg)
 
     def test_integracao_app_enviar_estudo_para_obras(self) -> None:
         raiz = pathlib.Path(__file__).resolve().parent.parent

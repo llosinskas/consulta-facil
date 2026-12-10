@@ -1,8 +1,9 @@
 """
-Interface Streamlit da Ideia 3 — Gestão de Obras e Mestre:
-- Carteira de Empreendimentos com status e semáforo de saúde
+Interface Streamlit da Gestão de Obras e Mestre:
+- Seleção rápida de obra com modais diretos para Editar, Apagar e Criar Nova Obra
+- 4 indicadores principais da obra em foco
 - Mapa Visual da Torre por Pavimento (Matriz Pavimento × Serviço) + atualização em lote
-- Central do Mestre (Pendências por andar, carga por mestre, diário de efetivo/clima e exportação .xlsx/JSON)
+- Central do Mestre (Pendências por andar, diário de canteiro e exportação .xlsx/JSON)
 """
 
 from datetime import date, datetime
@@ -17,7 +18,6 @@ from domain.obras_models import (
     CLIMAS_DIARIO,
     PRIORIDADES_PENDENCIA,
     SERVICOS_TORRE,
-    STATUS_CELULA_TORRE,
     STATUS_EMPREENDIMENTO,
     STATUS_PENDENCIA,
     EmpreendimentoObra,
@@ -48,7 +48,6 @@ from services.quadro_areas_engine import (
 from services.viabilidade_bridge import calcular_indices_legais, extrair_entrada_geo
 from ui.styles import (
     aplicar_estilos,
-    cabecalho_terreno,
     grade_cards,
     nota,
     preservar_campos,
@@ -56,19 +55,20 @@ from ui.styles import (
     titulo_secao,
 )
 
+_dialog = getattr(st, "dialog", None) or getattr(st, "experimental_dialog")
 
 _ESTILO_CELULA_TORRE: Dict[str, Dict[str, str]] = {
-    "PENDENTE": {"bg": "#f8fafc", "border": "#e2e8f0", "text": "#64748b", "curto": "⬜ Pendente"},
-    "COM_MESTRE": {"bg": "#dbeafe", "border": "#93c5fd", "text": "#1e40af", "curto": "🟦 Com Mestre"},
-    "VISTORIA": {"bg": "#fef3c7", "border": "#fcd34d", "text": "#92400e", "curto": "🟨 Vistoria"},
-    "CONCLUIDO": {"bg": "#dcfce7", "border": "#86efac", "text": "#166534", "curto": "🟩 Concluído"},
-    "PROBLEMA": {"bg": "#fee2e2", "border": "#fca5a5", "text": "#991b1b", "curto": "🟥 Problema"},
+    "PENDENTE": {"bg": "#f8fafc", "border": "#e2e8f0", "text": "#94a3b8", "curto": "—"},
+    "COM_MESTRE": {"bg": "rgba(37, 99, 235, 0.10)", "border": "rgba(37, 99, 235, 0.26)", "text": "#1d4ed8", "curto": "● Mestre"},
+    "VISTORIA": {"bg": "rgba(245, 158, 11, 0.13)", "border": "rgba(245, 158, 11, 0.30)", "text": "#92400e", "curto": "● Vistoria"},
+    "CONCLUIDO": {"bg": "rgba(16, 185, 129, 0.12)", "border": "rgba(16, 185, 129, 0.28)", "text": "#065f46", "curto": "● Concluído"},
+    "PROBLEMA": {"bg": "rgba(239, 68, 68, 0.12)", "border": "rgba(239, 68, 68, 0.28)", "text": "#991b1b", "curto": "● Bloqueado"},
 }
 
 _SAUDE_VISUAL: Dict[str, Dict[str, str]] = {
-    "No Prazo": {"badge": "🟢 No Prazo", "bg": "#dcfce7", "fg": "#166534", "border": "#86efac"},
-    "Atenção": {"badge": "🟡 Atenção", "bg": "#fef3c7", "fg": "#92400e", "border": "#fcd34d"},
-    "Atrasado / Bloqueado": {"badge": "🔴 Atrasado / Bloqueado", "bg": "#fee2e2", "fg": "#991b1b", "border": "#fca5a5"},
+    "No Prazo": {"badge": "No Prazo", "bg": "#dcfce7", "fg": "#166534", "border": "#86efac"},
+    "Atenção": {"badge": "Atenção", "bg": "#fef3c7", "fg": "#92400e", "border": "#fcd34d"},
+    "Atrasado / Bloqueado": {"badge": "Alerta", "bg": "#fee2e2", "fg": "#991b1b", "border": "#fca5a5"},
 }
 
 
@@ -132,54 +132,233 @@ def _importar_estudo_para_repositorio(repo: ObrasRepository) -> Optional[Empreen
     return emp
 
 
+@_dialog("✏️ Editar Obra")
+def abrir_modal_editar_obra(emp_id: str) -> None:
+    """Modal enxuto para editar dados principais, prazo e orçamento de uma obra."""
+    repo = ObrasRepository()
+    emp = repo.obter_empreendimento(emp_id)
+    if emp is None:
+        st.warning("Obra não encontrada.")
+        return
+
+    mestres = repo.listar_mestres()
+    nome_in = st.text_input("Nome da Obra *", value=emp.nome, key="dlg_ed_nome")
+
+    c1, c2 = st.columns(2)
+    idx_st = (
+        list(STATUS_EMPREENDIMENTO).index(emp.status_empreendimento)
+        if emp.status_empreendimento in STATUS_EMPREENDIMENTO
+        else 0
+    )
+    status_in = c1.selectbox(
+        "Status",
+        options=list(STATUS_EMPREENDIMENTO),
+        index=idx_st,
+        key="dlg_ed_status",
+    )
+
+    opcoes_m = ["Não definido"] + [m.nome for m in mestres]
+    if emp.mestre_nome and emp.mestre_nome not in opcoes_m:
+        opcoes_m.append(emp.mestre_nome)
+    idx_m = opcoes_m.index(emp.mestre_nome) if emp.mestre_nome in opcoes_m else 0
+    mestre_in = c2.selectbox(
+        "Mestre Responsável",
+        options=opcoes_m,
+        index=idx_m,
+        key="dlg_ed_mestre",
+    )
+
+    c3, c4 = st.columns(2)
+    mes_in = c3.number_input(
+        "Mês Atual",
+        min_value=0,
+        max_value=72,
+        value=int(emp.mes_atual_obra),
+        step=1,
+        key="dlg_ed_mes",
+    )
+    prazo_in = c4.number_input(
+        "Prazo (meses)",
+        min_value=1,
+        max_value=72,
+        value=max(1, int(emp.prazo_obra_meses)),
+        step=1,
+        key="dlg_ed_prazo",
+    )
+
+    c5, c6 = st.columns(2)
+    orc_in = c5.number_input(
+        "Orçamento Previsto (R$)",
+        min_value=0.0,
+        value=float(emp.orcamento_obra_rs),
+        step=100000.0,
+        key="dlg_ed_orc",
+    )
+    real_in = c6.number_input(
+        "Custo Realizado (R$)",
+        min_value=0.0,
+        value=float(emp.custo_realizado_rs),
+        step=50000.0,
+        key="dlg_ed_real",
+    )
+
+    with st.expander("Mais detalhes (endereço, SQL, engenheiro e notas)", expanded=False):
+        end_in = st.text_input("Endereço", value=emp.endereco, key="dlg_ed_end")
+        sql_in = st.text_input("SQL", value=emp.sqls, key="dlg_ed_sql")
+        eng_in = st.text_input("Engenheiro Responsável", value=emp.engenheiro_responsavel, key="dlg_ed_eng")
+        obs_in = st.text_area("Notas da Obra", value=emp.observacoes, height=70, key="dlg_ed_obs")
+
+    if st.button("💾 Salvar Alterações", type="primary", width="stretch", key="dlg_ed_salvar"):
+        if not nome_in.strip():
+            st.warning("Informe o nome da obra.")
+            return
+        mestre_obj = next((m for m in mestres if m.nome == mestre_in), None)
+        emp.nome = nome_in.strip()
+        emp.status_empreendimento = status_in
+        emp.mestre_id = mestre_obj.id if mestre_obj else None
+        emp.mestre_nome = "" if mestre_in == "Não definido" else mestre_in
+        emp.mes_atual_obra = int(mes_in)
+        emp.prazo_obra_meses = max(1, int(prazo_in))
+        emp.orcamento_obra_rs = float(orc_in)
+        emp.custo_realizado_rs = float(real_in)
+        emp.endereco = end_in.strip()
+        emp.sqls = sql_in.strip()
+        emp.engenheiro_responsavel = eng_in.strip()
+        emp.observacoes = obs_in.strip()
+        emp.atualizado_em = datetime.now().strftime("%Y-%m-%d %H:%M")
+        repo.salvar_empreendimento(emp)
+        st.session_state["obras_versao_matriz"] = int(st.session_state.get("obras_versao_matriz", 0)) + 1
+        st.session_state["painel_versao_editor"] = int(st.session_state.get("painel_versao_editor", 0)) + 1
+        st.session_state["obras_modal_feedback"] = f"Obra '{emp.nome}' atualizada."
+        st.rerun()
+
+
+@_dialog("🗑️ Apagar Obra")
+def abrir_modal_apagar_obra(emp_id: str) -> None:
+    """Modal de confirmação rápida para apagar uma obra e seus registros."""
+    repo = ObrasRepository()
+    emp = repo.obter_empreendimento(emp_id)
+    if emp is None:
+        st.warning("Obra não encontrada.")
+        return
+
+    st.markdown(f"Tem certeza que deseja apagar **{emp.nome}**?")
+    st.caption("Esta ação remove a obra, suas pendências e os registros diários vinculados.")
+
+    c1, c2 = st.columns(2)
+    if c1.button("🗑️ Sim, apagar", type="primary", width="stretch", key="dlg_del_confirmar"):
+        nome_removido = emp.nome
+        repo.remover_empreendimento(emp.id)
+        if st.session_state.get("obras_emp_foco_id") == emp.id:
+            st.session_state.pop("obras_emp_foco_id", None)
+        st.session_state["obras_versao_matriz"] = int(st.session_state.get("obras_versao_matriz", 0)) + 1
+        st.session_state["painel_versao_editor"] = int(st.session_state.get("painel_versao_editor", 0)) + 1
+        st.session_state["obras_modal_feedback"] = f"Obra '{nome_removido}' removida."
+        st.rerun()
+
+    if c2.button("Cancelar", width="stretch", key="dlg_del_cancelar"):
+        st.rerun()
+
+
+@_dialog("➕ Nova Obra")
+def abrir_modal_nova_obra() -> None:
+    """Modal enxuto para cadastrar uma nova obra manualmente."""
+    repo = ObrasRepository()
+    mestres = repo.listar_mestres()
+
+    nome_in = st.text_input("Nome da Obra *", placeholder="Ex.: Residencial Moema", key="dlg_nova_nome")
+    c1, c2 = st.columns(2)
+    status_in = c1.selectbox(
+        "Status Inicial",
+        options=list(STATUS_EMPREENDIMENTO),
+        index=2,
+        key="dlg_nova_status",
+    )
+    opcoes_m = ["Não definido"] + [m.nome for m in mestres]
+    mestre_in = c2.selectbox("Mestre Responsável", options=opcoes_m, index=0, key="dlg_nova_mestre")
+
+    c3, c4, c5 = st.columns(3)
+    tipo_in = c3.number_input("Pavimentos-Tipo", min_value=1, max_value=40, value=8, step=1, key="dlg_nova_tipo")
+    sub_in = c4.number_input("Subsolos", min_value=0, max_value=5, value=1, step=1, key="dlg_nova_sub")
+    prazo_in = c5.number_input("Prazo (meses)", min_value=1, max_value=60, value=24, step=1, key="dlg_nova_prazo")
+
+    orc_in = st.number_input(
+        "Orçamento Previsto (R$)",
+        min_value=0.0,
+        value=8000000.0,
+        step=100000.0,
+        key="dlg_nova_orc",
+    )
+
+    with st.expander("Endereço e SQL (opcional)", expanded=False):
+        end_in = st.text_input("Endereço", placeholder="Rua / Av., Bairro — SP", key="dlg_nova_end")
+        sql_in = st.text_input("SQL", placeholder="000.000.0000", key="dlg_nova_sql")
+
+    if st.button("➕ Criar Obra", type="primary", width="stretch", key="dlg_nova_salvar"):
+        if not nome_in.strip():
+            st.warning("Informe o nome da obra.")
+            return
+        pavs = gerar_pavimentos_padrao_obra(
+            num_subsolos=int(sub_in),
+            incluir_terreo=True,
+            num_pav_tipo=int(tipo_in),
+            incluir_atico=True,
+            area_laje_m2=320.0,
+            uh_por_tipo=6,
+        )
+        mestre_obj = next((m for m in mestres if m.nome == mestre_in), None)
+        nova = EmpreendimentoObra(
+            id=f"emp_{uuid4().hex[:8]}",
+            nome=nome_in.strip(),
+            endereco=end_in.strip(),
+            sqls=sql_in.strip(),
+            status_empreendimento=status_in,
+            mestre_id=mestre_obj.id if mestre_obj else None,
+            mestre_nome=mestre_obj.nome if mestre_obj else "",
+            area_construida_m2=round(sum(p.area_m2 for p in pavs), 2),
+            total_unidades=sum(p.unidades for p in pavs),
+            orcamento_obra_rs=float(orc_in),
+            prazo_obra_meses=int(prazo_in),
+            pavimentos=pavs,
+            matriz_status=inicializar_matriz_torre(pavs),
+        )
+        repo.salvar_empreendimento(nova)
+        st.session_state["obras_emp_foco_id"] = nova.id
+        st.session_state["obras_versao_matriz"] = int(st.session_state.get("obras_versao_matriz", 0)) + 1
+        st.session_state["painel_versao_editor"] = int(st.session_state.get("painel_versao_editor", 0)) + 1
+        st.session_state["obras_modal_feedback"] = f"Obra '{nova.nome}' criada."
+        st.rerun()
+
+
 def _renderizar_barra_lateral(
     repo: ObrasRepository,
     mestres: List[MestreObra],
     todos_emps: List[EmpreendimentoObra],
 ) -> tuple[str, str]:
     with st.sidebar:
-        st.markdown("### Filtros da Carteira")
+        st.markdown("### Filtros")
         status_filtro = st.selectbox(
-            "Filtrar por Status",
+            "Status",
             options=["Todos"] + list(STATUS_EMPREENDIMENTO),
             index=0,
             key="obras_filtro_status",
         )
 
         nomes_mestres = sorted(
-            {
-                m.nome
-                for m in mestres
-                if m.nome.strip()
-            }
-            | {
-                e.mestre_nome
-                for e in todos_emps
-                if (e.mestre_nome or "").strip()
-            }
+            {m.nome for m in mestres if m.nome.strip()}
+            | {e.mestre_nome for e in todos_emps if (e.mestre_nome or "").strip()}
         )
         mestre_filtro = st.selectbox(
-            "Filtrar por Mestre de Obras",
+            "Mestre",
             options=["Todos"] + nomes_mestres,
             index=0,
             key="obras_filtro_mestre",
         )
 
-        st.divider()
-        st.markdown("### 🔗 Estudo de Viabilidade")
-        estudo = st.session_state.get("estudo_viabilidade_atual")
-        resultado = st.session_state.get("resultado_terreno")
-        if estudo or resultado:
-            if isinstance(estudo, dict) and estudo.get("entrada"):
-                ent = estudo["entrada"]
-                sql_resumo = " + ".join(ent.sqls[:2]) if ent.sqls else "Terreno atual"
-                st.caption(f"Estudo ativo: **{estudo.get('nome') or sql_resumo}** ({ent.zona or '-'})")
-            else:
-                sql_resumo = " + ".join(l.sql_formatado for l in resultado.lotes[:2])
-                st.caption(f"Terreno na sessão: **SQL {sql_resumo}**")
-
+        if st.session_state.get("estudo_viabilidade_atual") or st.session_state.get("resultado_terreno"):
+            st.divider()
             if st.button(
-                "📥 Importar / Atualizar Estudo Atual",
+                "📥 Importar Estudo Atual",
                 type="primary",
                 width="stretch",
                 key="btn_importar_estudo_sidebar",
@@ -191,84 +370,17 @@ def _renderizar_barra_lateral(
                         int(st.session_state.get("obras_versao_matriz", 0)) + 1
                     )
                     st.session_state["obras_feedback"] = (
-                        f"Empreendimento '{emp_imp.nome}' salvo/atualizado com {len(emp_imp.pavimentos)} pavimentos."
+                        f"Obra '{emp_imp.nome}' importada ({len(emp_imp.pavimentos)} pavimentos)."
                     )
                     st.rerun()
-        else:
-            st.caption("Consulte um terreno na página principal para importar os pavimentos automaticamente.")
 
         st.divider()
-        with st.expander("➕ Novo Empreendimento Manual", expanded=False):
-            with st.form("form_novo_emp_manual", clear_on_submit=True):
-                nome_in = st.text_input("Nome do Empreendimento *", placeholder="Ex.: Residencial Moema")
-                end_in = st.text_input("Endereço", placeholder="Rua / Av., Bairro — SP")
-                sql_in = st.text_input("SQL (opcional)", placeholder="000.000.0000")
-                status_in = st.selectbox(
-                    "Status Inicial",
-                    options=list(STATUS_EMPREENDIMENTO),
-                    index=2,
-                )
-                opcoes_m = ["Não atribuído"] + [m.nome for m in mestres]
-                mestre_in = st.selectbox("Mestre Responsável", options=opcoes_m, index=0)
-                eng_in = st.text_input("Engenheiro Residente", placeholder="Eng. Responsável")
-                c1, c2 = st.columns(2)
-                sub_in = c1.number_input("Subsolos", min_value=0, max_value=5, value=1, step=1)
-                tipo_in = c2.number_input("Pav. Tipo", min_value=1, max_value=40, value=8, step=1)
-                c3, c4 = st.columns(2)
-                terreo_in = c3.checkbox("Térreo", value=True)
-                atico_in = c4.checkbox("Ático", value=True)
-                c5, c6 = st.columns(2)
-                laje_in = c5.number_input("Área/laje (m²)", min_value=50.0, value=350.0, step=25.0)
-                uh_in = c6.number_input("UH/tipo", min_value=0, max_value=40, value=6, step=1)
-                c7, c8 = st.columns(2)
-                orc_in = c7.number_input("Orçamento (R$)", min_value=0.0, value=8000000.0, step=100000.0)
-                prazo_in = c8.number_input("Prazo (meses)", min_value=1, max_value=60, value=24, step=1)
-
-                criar_emp = st.form_submit_button("Cadastrar Empreendimento", width="stretch")
-                if criar_emp:
-                    if not nome_in.strip():
-                        st.warning("Informe o nome do empreendimento.")
-                    else:
-                        pavs = gerar_pavimentos_padrao_obra(
-                            num_subsolos=int(sub_in),
-                            incluir_terreo=bool(terreo_in),
-                            num_pav_tipo=int(tipo_in),
-                            incluir_atico=bool(atico_in),
-                            area_laje_m2=float(laje_in),
-                            uh_por_tipo=int(uh_in),
-                        )
-                        mestre_obj = next((m for m in mestres if m.nome == mestre_in), None)
-                        novo_emp = EmpreendimentoObra(
-                            id=f"emp_{uuid4().hex[:8]}",
-                            nome=nome_in.strip(),
-                            endereco=end_in.strip(),
-                            sqls=sql_in.strip(),
-                            status_empreendimento=status_in,
-                            mestre_id=mestre_obj.id if mestre_obj else None,
-                            mestre_nome=mestre_obj.nome if mestre_obj else "",
-                            engenheiro_responsavel=eng_in.strip(),
-                            area_construida_m2=round(sum(p.area_m2 for p in pavs), 2),
-                            total_unidades=sum(p.unidades for p in pavs),
-                            orcamento_obra_rs=float(orc_in),
-                            prazo_obra_meses=int(prazo_in),
-                            pavimentos=pavs,
-                            matriz_status=inicializar_matriz_torre(pavs),
-                        )
-                        repo.salvar_empreendimento(novo_emp)
-                        st.session_state["obras_emp_foco_id"] = novo_emp.id
-                        st.session_state["obras_versao_matriz"] = (
-                            int(st.session_state.get("obras_versao_matriz", 0)) + 1
-                        )
-                        st.session_state["obras_feedback"] = f"Empreendimento '{novo_emp.nome}' criado."
-                        st.rerun()
-
         with st.expander("👷 Novo Mestre de Obras", expanded=False):
             with st.form("form_novo_mestre", clear_on_submit=True):
-                m_nome = st.text_input("Nome do Mestre *", placeholder="Ex.: Mestre Carlos Eduardo")
-                m_tel = st.text_input("Telefone / WhatsApp", placeholder="(11) 99999-0000")
+                m_nome = st.text_input("Nome *", placeholder="Ex.: Mestre Carlos Eduardo")
+                m_tel = st.text_input("Telefone", placeholder="(11) 99999-0000")
                 m_esp = st.text_input("Especialidade", value="Geral / Edificações")
-                criar_m = st.form_submit_button("Cadastrar Mestre", width="stretch")
-                if criar_m:
+                if st.form_submit_button("Cadastrar Mestre", width="stretch"):
                     if not m_nome.strip():
                         st.warning("Informe o nome do mestre.")
                     else:
@@ -283,61 +395,6 @@ def _renderizar_barra_lateral(
                         st.rerun()
 
     return status_filtro, mestre_filtro
-
-
-def _renderizar_carteira_visual(
-    emps: List[EmpreendimentoObra],
-    indicadores: Dict[str, IndicadoresObra],
-    emp_foco_id: str,
-) -> None:
-    cards_html: List[str] = [
-        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:14px;margin-top:8px;">'
-    ]
-    for emp in emps:
-        ind = indicadores[emp.id]
-        saude_cfg = _SAUDE_VISUAL.get(ind.saude, _SAUDE_VISUAL["No Prazo"])
-        borda_foco = "2px solid #2563eb" if emp.id == emp_foco_id else "1px solid #e5e7eb"
-        fundo_foco = "#f8faff" if emp.id == emp_foco_id else "#ffffff"
-        tag_foco = (
-            '<span style="font-size:11px;font-weight:700;color:#1d4ed8;background:#dbeafe;'
-            'padding:2px 8px;border-radius:999px;margin-left:6px;">EM FOCO</span>'
-            if emp.id == emp_foco_id
-            else ""
-        )
-        av_real = max(0.0, min(100.0, ind.avanco_fisico_pct))
-        av_prev = max(0.0, min(100.0, ind.avanco_previsto_pct))
-
-        cards_html.append(
-            f'<div style="background:{fundo_foco};border:{borda_foco};border-radius:12px;padding:14px 16px;">'
-            f'<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">'
-            f'<div style="font-weight:650;font-size:15.5px;color:#111827;">{escape(emp.nome)}{tag_foco}</div>'
-            f'<span style="font-size:11.5px;font-weight:650;padding:3px 9px;border-radius:999px;'
-            f'background:{saude_cfg["bg"]};color:{saude_cfg["fg"]};border:1px solid {saude_cfg["border"]};">'
-            f'{escape(saude_cfg["badge"])}</span>'
-            f'</div>'
-            f'<div style="font-size:12.5px;color:#4b5563;margin-top:4px;">'
-            f'<strong>Status:</strong> {escape(emp.status_empreendimento)}</div>'
-            f'<div style="font-size:12.5px;color:#4b5563;margin-top:2px;">'
-            f'<strong>Mestre:</strong> {escape(emp.mestre_nome or "Não definido")} · '
-            f'<strong>Frente:</strong> {escape(ind.pavimento_frente_atual)}</div>'
-            f'<div style="margin-top:10px;">'
-            f'<div style="display:flex;justify-content:space-between;font-size:12px;color:#374151;margin-bottom:4px;">'
-            f'<span>Físico Real: <strong>{av_real:.1f}%</strong></span>'
-            f'<span>Previsto: {av_prev:.1f}% ({ind.desvio_prazo_pct:+.1f} p.p.)</span>'
-            f'</div>'
-            f'<div style="position:relative;height:10px;background:#e5e7eb;border-radius:999px;overflow:hidden;">'
-            f'<div style="width:{av_real:.1f}%;height:100%;background:#2563eb;border-radius:999px;"></div>'
-            f'<div title="Previsto {av_prev:.1f}%" style="position:absolute;top:0;bottom:0;left:{av_prev:.1f}%;'
-            f'width:2px;background:#111827;opacity:0.65;"></div>'
-            f'</div></div>'
-            f'<div style="display:flex;justify-content:space-between;font-size:12px;color:#6b7280;margin-top:9px;">'
-            f'<span>{len(emp.pavimentos)} pavs · {emp.total_unidades} UH</span>'
-            f'<span>🚨 {ind.pendencias_abertas} pendência(s) · 🟥 {ind.celulas_problema} bloqueio(s)</span>'
-            f'</div>'
-            f'</div>'
-        )
-    cards_html.append("</div>")
-    st.markdown("".join(cards_html), unsafe_allow_html=True)
 
 
 def _renderizar_elevacao_torre(
@@ -358,9 +415,7 @@ def _renderizar_elevacao_torre(
         for pav in pavs_desc:
             linha = matriz.get(pav.nome, {})
             tem_ativo = any(st_cod in ("COM_MESTRE", "VISTORIA", "PROBLEMA") for st_cod in linha.values())
-            tem_pend = any(
-                (pav.nome, cod) in pends_abertas_map for cod, _, _ in SERVICOS_TORRE
-            )
+            tem_pend = any((pav.nome, cod) in pends_abertas_map for cod, _, _ in SERVICOS_TORRE)
             if tem_ativo or tem_pend:
                 filtrados.append(pav)
         if filtrados:
@@ -368,9 +423,8 @@ def _renderizar_elevacao_torre(
 
     ths_srv = "".join(
         f'<th style="padding:8px 6px;text-align:center;font-size:12px;background:#f8fafc;color:#1f2937;'
-        f'border-bottom:2px solid #cbd5e1;min-width:112px;">'
-        f'{escape(rot)}<br><span style="font-weight:400;font-size:11px;color:#6b7280;">({peso:.0f}%)</span></th>'
-        for _, rot, peso in SERVICOS_TORRE
+        f'border-bottom:2px solid #cbd5e1;min-width:102px;">{escape(rot)}</th>'
+        for _, rot, _ in SERVICOS_TORRE
     )
 
     linhas_html: List[str] = []
@@ -378,12 +432,14 @@ def _renderizar_elevacao_torre(
         linha = matriz.get(pav.nome, {})
         av_pav = ind.avanco_por_pavimento.get(pav.nome, 0.0)
         uh_txt = f" · {pav.unidades} UH" if pav.unidades > 0 else ""
+        tooltip_pav = f"{pav.nome} · Cota {pav.cota_m:+.2f} m · {pav.area_m2:,.0f} m²{uh_txt}"
+
         tds_srv: List[str] = []
         for cod_srv, rot_srv, _ in SERVICOS_TORRE:
             st_cod = linha.get(cod_srv, "PENDENTE")
             st_css = _ESTILO_CELULA_TORRE.get(st_cod, _ESTILO_CELULA_TORRE["PENDENTE"])
             pends_cel = pends_abertas_map.get((pav.nome, cod_srv), [])
-            badge_pend = f' <span style="font-size:10.5px;">⚠️{len(pends_cel)}</span>' if pends_cel else ""
+            badge_pend = f' ⚠️{len(pends_cel)}' if pends_cel else ""
             rot_completo = codigo_para_rotulo_celula(st_cod)
             titulos_pends = " | ".join(p.titulo for p in pends_cel[:2])
             tooltip = f"{pav.nome} · {rot_srv}: {rot_completo}"
@@ -393,21 +449,20 @@ def _renderizar_elevacao_torre(
             tds_srv.append(
                 f'<td title="{escape(tooltip)}" style="padding:5px 4px;border-bottom:1px solid #f1f5f9;">'
                 f'<div style="background:{st_css["bg"]};border:1px solid {st_css["border"]};'
-                f'color:{st_css["text"]};border-radius:7px;padding:6px 5px;font-size:11.5px;'
+                f'color:{st_css["text"]};border-radius:999px;padding:5px 8px;font-size:11.5px;'
                 f'font-weight:600;text-align:center;white-space:nowrap;">'
-                f'{escape(st_css["curto"])}{badge_pend}</div></td>'
+                f'{escape(st_css["curto"])}{escape(badge_pend)}</div></td>'
             )
 
         linhas_html.append(
             f'<tr>'
-            f'<td style="padding:6px 10px;border-bottom:1px solid #f1f5f9;background:#ffffff;min-width:155px;">'
-            f'<div style="font-weight:650;font-size:13px;color:#111827;">{escape(pav.nome)}</div>'
-            f'<div style="font-size:11px;color:#6b7280;">{pav.cota_m:+.2f} m · {pav.area_m2:,.0f} m²{escape(uh_txt)}</div>'
+            f'<td title="{escape(tooltip_pav)}" style="padding:7px 10px;border-bottom:1px solid #f1f5f9;background:#ffffff;min-width:140px;">'
+            f'<div style="font-weight:650;font-size:13px;color:#0f172a;">{escape(pav.nome)}</div>'
             f'</td>'
-            f'<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9;min-width:86px;text-align:right;">'
-            f'<div style="font-weight:650;font-size:12.5px;color:#1f2937;">{av_pav:.1f}%</div>'
-            f'<div style="height:6px;background:#e5e7eb;border-radius:999px;overflow:hidden;margin-top:3px;">'
-            f'<div style="width:{min(100.0, av_pav):.1f}%;height:100%;background:#10b981;"></div>'
+            f'<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9;min-width:82px;text-align:right;">'
+            f'<div style="font-weight:650;font-size:12.5px;color:#0f172a;font-variant-numeric:tabular-nums;">{av_pav:.0f}%</div>'
+            f'<div style="height:6px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin-top:3px;">'
+            f'<div style="width:{min(100.0, av_pav):.1f}%;height:100%;background:#10b981;border-radius:999px;"></div>'
             f'</div></td>'
             + "".join(tds_srv)
             + '</tr>'
@@ -415,23 +470,23 @@ def _renderizar_elevacao_torre(
 
     tds_rodape = "".join(
         f'<td style="padding:8px 6px;text-align:center;font-weight:700;font-size:12px;'
-        f'background:#fffbeb;color:#78350f;border-top:2px solid #f59e0b;">'
-        f'{ind.avanco_por_servico.get(cod, 0.0):.1f}%</td>'
+        f'background:#fffbeb;color:#78350f;border-top:2px solid #f59e0b;font-variant-numeric:tabular-nums;">'
+        f'{ind.avanco_por_servico.get(cod, 0.0):.0f}%</td>'
         for cod, _, _ in SERVICOS_TORRE
     )
 
     tabela_html = (
-        '<div style="border:1px solid #e5e7eb;border-radius:12px;overflow-x:auto;background:#ffffff;margin-top:8px;">'
+        '<div class="vb-table-wrap" style="margin-top:8px;">'
         '<table style="width:100%;border-collapse:collapse;">'
         '<thead><tr>'
-        '<th style="padding:8px 10px;text-align:left;font-size:12px;background:#f8fafc;color:#1f2937;border-bottom:2px solid #cbd5e1;">Pavimento (Topo → Base)</th>'
-        '<th style="padding:8px 8px;text-align:right;font-size:12px;background:#f8fafc;color:#1f2937;border-bottom:2px solid #cbd5e1;">Avanço</th>'
+        '<th style="padding:9px 10px;text-align:left;font-size:12px;background:#f8fafc;color:#334155;border-bottom:2px solid #e2e8f0;">Pavimento</th>'
+        '<th style="padding:9px 8px;text-align:right;font-size:12px;background:#f8fafc;color:#334155;border-bottom:2px solid #e2e8f0;">Avanço</th>'
         f'{ths_srv}'
         '</tr></thead>'
         f'<tbody>{"".join(linhas_html)}'
         '<tr>'
-        '<td style="padding:8px 10px;font-weight:700;font-size:12.5px;background:#fffbeb;color:#78350f;border-top:2px solid #f59e0b;">TOTAL DA TORRE</td>'
-        f'<td style="padding:8px 8px;text-align:right;font-weight:700;font-size:12.5px;background:#fffbeb;color:#78350f;border-top:2px solid #f59e0b;">{ind.avanco_fisico_pct:.1f}%</td>'
+        '<td style="padding:8px 10px;font-weight:700;font-size:12.5px;background:#fffbeb;color:#78350f;border-top:2px solid #f59e0b;">TOTAL</td>'
+        f'<td style="padding:8px 8px;text-align:right;font-weight:700;font-size:12.5px;background:#fffbeb;color:#78350f;border-top:2px solid #f59e0b;font-variant-numeric:tabular-nums;">{ind.avanco_fisico_pct:.0f}%</td>'
         f'{tds_rodape}'
         '</tr></tbody></table></div>'
     )
@@ -439,7 +494,7 @@ def _renderizar_elevacao_torre(
 
 
 def renderizar_pagina_gestao_obras() -> None:
-    """Renderiza a página completa de Gestão de Obras, Matriz da Torre e Central do Mestre."""
+    """Renderiza a página enxuta de Gestão de Obras, Torre por Pavimento e Central do Mestre."""
     aplicar_estilos()
     preservar_campos("apv_")
     preservar_campos("viab_")
@@ -453,81 +508,37 @@ def renderizar_pagina_gestao_obras() -> None:
     todas_pendencias = repo.listar_pendencias()
     todos_diarios = repo.listar_diarios()
 
-    col_tit, col_lnk = st.columns([2.2, 1.1], vertical_alignment="center")
+    col_tit, col_lnk = st.columns([2.4, 1.0], vertical_alignment="center")
     with col_tit:
         st.markdown("## Gestão de Obras e Mestre")
-        st.caption(
-            "Acompanhamento executivo da carteira de empreendimentos, mapa visual da torre por pavimento "
-            "e central de pendências e efetivo do Mestre de Obras."
-        )
     with col_lnk:
         _page_link_seguro(
             "pages/4_Gerenciamento_Obras.py",
-            label="Ver Painel Geral de Todas as Obras e Andamento →",
+            label="Todas as Obras →",
             icon="📊",
         )
 
-    feedback = st.session_state.pop("obras_feedback", None)
-    if feedback:
-        st.success(feedback)
+    for chave_fb in ("obras_feedback", "obras_modal_feedback"):
+        feedback = st.session_state.pop(chave_fb, None)
+        if feedback:
+            st.success(feedback)
 
     status_filtro, mestre_filtro = _renderizar_barra_lateral(repo, mestres, todos_emps)
 
     if not todos_emps:
         nota(
-            "Nenhum empreendimento cadastrado ainda. Use a barra lateral para importar o estudo atual "
-            "ou cadastrar um empreendimento manualmente.",
+            "Nenhuma obra cadastrada. Cadastre uma nova obra ou restaure os exemplos abaixo.",
             "warn",
         )
-        if st.button("🔄 Restaurar Exemplos de Demonstração", key="btn_restaurar_vazio"):
+        c_v1, c_v2 = st.columns(2)
+        if c_v1.button("+ Nova Obra", type="primary", width="stretch", key="obras_btn_nova_vazio"):
+            abrir_modal_nova_obra()
+        if c_v2.button("Restaurar Exemplos", width="stretch", key="btn_restaurar_vazio"):
             repo.restaurar_exemplos_demo()
             st.rerun()
         return
 
     resumo = calcular_resumo_carteira(todos_emps, mestres, todas_pendencias, todos_diarios)
-
-    # -----------------------------------------------------------------------
-    # SEÇÃO 1 — Carteira de Empreendimentos & Indicadores Executivos
-    # -----------------------------------------------------------------------
-    titulo_secao(
-        "Carteira de Empreendimentos",
-        "Visão consolidada do portfólio, saúde dos prazos, pendências em campo e orçamento.",
-    )
-
-    pct_orc = (
-        (resumo.custo_realizado_total_rs / resumo.orcamento_total_rs) * 100.0
-        if resumo.orcamento_total_rs > 0
-        else 0.0
-    )
-    grade_cards(
-        [
-            (
-                "Empreendimentos Ativos",
-                f"{resumo.em_obra} em obra",
-                f"{resumo.total_empreendimentos} total · {resumo.pre_obra_ou_estudo} pré-obra · {resumo.concluidos} entregue(s)",
-            ),
-            (
-                "Avanço Físico Médio",
-                _fmt_num(resumo.avanco_medio_ponderado_pct, "%", 1),
-                "Ponderado pela área construída dos empreendimentos",
-            ),
-            (
-                "Pendências / Bloqueios",
-                f"{resumo.pendencias_abertas_total} abertas",
-                f"{resumo.pendencias_criticas_total} crítica(s) em aberto",
-            ),
-            (
-                "Efetivo em Canteiro",
-                f"{resumo.efetivo_campo_total} profissionais",
-                "Soma do último diário das obras ativas",
-            ),
-            (
-                "Orçamento × Realizado",
-                f"R$ {_fmt_num(resumo.custo_realizado_total_rs / 1e6, 'mi', 2)}",
-                f"de R$ {_fmt_num(resumo.orcamento_total_rs / 1e6, 'mi', 2)} ({pct_orc:.1f}%)",
-            ),
-        ]
-    )
 
     emps_filtrados = [
         e
@@ -536,10 +547,7 @@ def renderizar_pagina_gestao_obras() -> None:
         and (mestre_filtro == "Todos" or (e.mestre_nome or "").strip() == mestre_filtro)
     ]
     if not emps_filtrados:
-        nota(
-            "Nenhum empreendimento corresponde aos filtros da barra lateral. Exibindo todos abaixo.",
-            "warn",
-        )
+        nota("Nenhuma obra corresponde aos filtros. Exibindo todas.", "warn")
         emps_filtrados = todos_emps
 
     ids_filtrados = [e.id for e in emps_filtrados]
@@ -548,22 +556,16 @@ def renderizar_pagina_gestao_obras() -> None:
         foco_salvo = ids_filtrados[0]
         st.session_state["obras_emp_foco_id"] = foco_salvo
 
-    _renderizar_carteira_visual(emps_filtrados, resumo.indicadores_por_obra, foco_salvo)
-
     # -----------------------------------------------------------------------
-    # SEÇÃO 2 — Empreendimento Selecionado & Status Rápido
+    # Barra de Seleção e Ações Diretas (Editar / Apagar / Nova Obra)
     # -----------------------------------------------------------------------
-    titulo_secao(
-        "Empreendimento em Foco & Status Rápido",
-        "Selecione uma obra para atualizar status, mestre responsável, avanço de prazo e editar a torre.",
-    )
-
     nomes_por_id = {
-        e.id: f"{e.nome} ({e.status_empreendimento} · {resumo.indicadores_por_obra[e.id].avanco_fisico_pct:.1f}%)"
+        e.id: f"{e.nome} ({resumo.indicadores_por_obra[e.id].avanco_fisico_pct:.0f}%)"
         for e in emps_filtrados
     }
-    emp_foco_id = st.selectbox(
-        "Empreendimento Selecionado",
+    bsel, bedit, bdel, bnova = st.columns([2.2, 0.75, 0.75, 0.85], vertical_alignment="bottom")
+    emp_foco_id = bsel.selectbox(
+        "Obra selecionada",
         options=ids_filtrados,
         index=ids_filtrados.index(foco_salvo),
         format_func=lambda eid: nomes_por_id[eid],
@@ -577,112 +579,74 @@ def renderizar_pagina_gestao_obras() -> None:
     ind = resumo.indicadores_por_obra[emp.id]
     saude_cfg = _SAUDE_VISUAL.get(ind.saude, _SAUDE_VISUAL["No Prazo"])
 
-    cabecalho_terreno(
-        eyebrow=f"SQL {emp.sqls or 'Não informado'} · Zona {emp.zona or '—'} · {emp.sistema_construtivo}",
-        titulo=emp.nome,
-        subtitulo=(
-            f"{emp.endereco or 'Endereço não informado'} · "
-            f"Área construída: {_fmt_num(emp.area_construida_m2, 'm²', 1)} · "
-            f"{emp.total_unidades} UH · Mestre: {emp.mestre_nome or 'Não definido'}"
-        ),
-        badge=f"{saude_cfg['badge']} · Físico {ind.avanco_fisico_pct:.1f}%",
+    if bedit.button("Editar", width="stretch", key=f"obras_btn_editar_{emp.id}"):
+        abrir_modal_editar_obra(emp.id)
+    if bdel.button("Apagar", width="stretch", key=f"obras_btn_apagar_{emp.id}"):
+        abrir_modal_apagar_obra(emp.id)
+    if bnova.button("+ Nova Obra", width="stretch", key="obras_btn_nova_obra"):
+        abrir_modal_nova_obra()
+
+    # -----------------------------------------------------------------------
+    # 4 Indicadores Principais da Obra em Foco
+    # -----------------------------------------------------------------------
+    grade_cards(
+        [
+            (
+                "Avanço Físico",
+                f"{ind.avanco_fisico_pct:.0f}%",
+                f"Previsto {ind.avanco_previsto_pct:.0f}% · Mês {emp.mes_atual_obra}/{emp.prazo_obra_meses}",
+            ),
+            (
+                "Status",
+                saude_cfg["badge"],
+                emp.status_empreendimento,
+            ),
+            (
+                "Mestre",
+                emp.mestre_nome or "Não definido",
+                f"Frente: {ind.pavimento_frente_atual}",
+            ),
+            (
+                "Pendências",
+                f"{ind.pendencias_abertas} aberta(s)",
+                f"{ind.celulas_problema} bloqueio(s) na torre",
+            ),
+        ]
     )
 
-    with st.form(f"form_status_emp_{emp.id}"):
-        r1c1, r1c2, r1c3 = st.columns([1.3, 1.1, 1.0])
-        idx_st = (
-            list(STATUS_EMPREENDIMENTO).index(emp.status_empreendimento)
-            if emp.status_empreendimento in STATUS_EMPREENDIMENTO
-            else 0
-        )
-        novo_status_emp = r1c1.selectbox(
-            "Status do Empreendimento",
-            options=list(STATUS_EMPREENDIMENTO),
-            index=idx_st,
-        )
-
-        opcoes_mestre_emp = ["Não definido"] + [m.nome for m in mestres]
-        if emp.mestre_nome and emp.mestre_nome not in opcoes_mestre_emp:
-            opcoes_mestre_emp.append(emp.mestre_nome)
-        idx_m_emp = (
-            opcoes_mestre_emp.index(emp.mestre_nome)
-            if emp.mestre_nome in opcoes_mestre_emp
-            else 0
-        )
-        novo_mestre_nome = r1c2.selectbox(
-            "Mestre de Obras Responsável",
-            options=opcoes_mestre_emp,
-            index=idx_m_emp,
-        )
-        novo_eng = r1c3.text_input("Engenheiro Residente", value=emp.engenheiro_responsavel)
-
-        r2c1, r2c2, r2c3, r2c4 = st.columns([0.8, 0.8, 1.1, 1.8])
-        novo_mes = r2c1.number_input(
-            "Mês Atual da Obra",
-            min_value=0,
-            max_value=72,
-            value=int(emp.mes_atual_obra),
-            step=1,
-        )
-        novo_prazo = r2c2.number_input(
-            "Prazo Obra (meses)",
-            min_value=1,
-            max_value=72,
-            value=max(1, int(emp.prazo_obra_meses)),
-            step=1,
-        )
-        novo_realizado = r2c3.number_input(
-            "Custo Realizado (R$)",
-            min_value=0.0,
-            value=float(emp.custo_realizado_rs),
-            step=50000.0,
-        )
-        nova_obs = r2c4.text_input("Observações da Obra", value=emp.observacoes)
-
-        salvar_emp = st.form_submit_button("💾 Salvar Status do Empreendimento", type="primary")
-        if salvar_emp:
-            mestre_obj = next((m for m in mestres if m.nome == novo_mestre_nome), None)
-            emp.status_empreendimento = novo_status_emp
-            emp.mestre_id = mestre_obj.id if mestre_obj else None
-            emp.mestre_nome = "" if novo_mestre_nome == "Não definido" else novo_mestre_nome
-            emp.engenheiro_responsavel = novo_eng.strip()
-            emp.mes_atual_obra = int(novo_mes)
-            emp.prazo_obra_meses = int(novo_prazo)
-            emp.custo_realizado_rs = float(novo_realizado)
-            emp.observacoes = nova_obs.strip()
-            emp.atualizado_em = datetime.now().strftime("%Y-%m-%d %H:%M")
-            repo.salvar_empreendimento(emp)
-            st.session_state["obras_feedback"] = f"Status de '{emp.nome}' atualizado."
-            st.rerun()
-
-    for alerta in ind.alertas:
+    if ind.alertas:
+        alerta_principal = ind.alertas[0]
         eh_critico = any(
-            k in alerta
-            for k in ("PARALISADO", "Problema", "crítica", "Desvio de prazo")
+            k in alerta_principal for k in ("PARALISADO", "Problema", "crítica", "Desvio de prazo")
         )
-        nota(alerta, "alert" if eh_critico else "warn")
+        nota(alerta_principal, "alert" if eh_critico else "warn")
+        if len(ind.alertas) > 1:
+            with st.expander(f"Ver mais {len(ind.alertas) - 1} alerta(s) da obra", expanded=False):
+                for al_extra in ind.alertas[1:]:
+                    nota(al_extra, "warn")
 
     # -----------------------------------------------------------------------
-    # SEÇÃO 3 — Mapa Visual da Torre por Pavimento (Matriz Pavimento × Serviço)
+    # Mapa Visual da Torre por Pavimento
     # -----------------------------------------------------------------------
-    titulo_secao(
-        "Mapa Visual da Torre por Pavimento",
-        "Cada linha representa um pavimento (do topo até a base) e cada coluna um serviço. "
-        "Identifique rapidamente em que andar cada equipe e o mestre estão atuando.",
-    )
-
+    titulo_secao("Torre por Pavimento")
     pendencias_obra = [p for p in todas_pendencias if p.empreendimento_id == emp.id]
 
-    c_leg, c_filt = st.columns([2.2, 1.2], vertical_alignment="center")
-    c_leg.caption(
-        "Legenda: "
-        + "  ·  ".join(rot for rot, _ in STATUS_CELULA_TORRE.values())
-        + "  ·  ⚠️ = Possui pendência aberta"
+    c_leg, c_filt = st.columns([2.0, 1.2], vertical_alignment="center")
+    c_leg.markdown(
+        '<div style="display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:#64748b;font-weight:500;">'
+        '<span>— Pendente</span>'
+        '<span style="color:#1d4ed8;">● Mestre</span>'
+        '<span style="color:#92400e;">● Vistoria</span>'
+        '<span style="color:#065f46;">● Concluído</span>'
+        '<span style="color:#991b1b;">● Bloqueado</span>'
+        '</div>',
+        unsafe_allow_html=True,
     )
     modo_andares = c_filt.radio(
-        "Exibir andares",
-        options=["Todos os andares", "Apenas em atividade / problema"],
+        "Andares",
+        options=["Todos", "Em atividade / problema"],
         horizontal=True,
+        label_visibility="collapsed",
         key="obras_filtro_andares",
     )
 
@@ -690,26 +654,18 @@ def renderizar_pagina_gestao_obras() -> None:
         emp=emp,
         ind=ind,
         pendencias_obra=pendencias_obra,
-        apenas_ativos=(modo_andares != "Todos os andares"),
+        apenas_ativos=(modo_andares != "Todos"),
     )
 
-    st.markdown("**Atualização Rápida em Lote pelo Mestre**")
+    st.write("")
     pavs_asc = sorted(emp.pavimentos, key=lambda p: p.ordem)
     if pavs_asc:
         nomes_pav_asc = [p.nome for p in pavs_asc]
         ordens_por_nome = {p.nome: p.ordem for p in pavs_asc}
         bl1, bl2, bl3, bl4, bl5 = st.columns([1.0, 1.0, 1.5, 1.1, 0.9], vertical_alignment="bottom")
-        pav_ini_nome = bl1.selectbox(
-            "Do pavimento",
-            options=nomes_pav_asc,
-            index=0,
-            key=f"lote_ini_{emp.id}",
-        )
+        pav_ini_nome = bl1.selectbox("Do pavimento", options=nomes_pav_asc, index=0, key=f"lote_ini_{emp.id}")
         pav_fim_nome = bl2.selectbox(
-            "Até o pavimento",
-            options=nomes_pav_asc,
-            index=len(nomes_pav_asc) - 1,
-            key=f"lote_fim_{emp.id}",
+            "Até o pavimento", options=nomes_pav_asc, index=len(nomes_pav_asc) - 1, key=f"lote_fim_{emp.id}"
         )
         srv_lote = bl3.multiselect(
             "Serviço(s)",
@@ -719,14 +675,11 @@ def renderizar_pagina_gestao_obras() -> None:
             key=f"lote_srv_{emp.id}",
         )
         st_lote_rot = bl4.selectbox(
-            "Novo Status",
-            options=rotulos_status_celula(),
-            index=1,
-            key=f"lote_st_{emp.id}",
+            "Novo Status", options=rotulos_status_celula(), index=1, key=f"lote_st_{emp.id}"
         )
         if bl5.button("⚡ Aplicar na Torre", type="primary", width="stretch", key=f"btn_lote_{emp.id}"):
             if not srv_lote:
-                st.warning("Selecione ao menos um serviço para atualizar em lote.")
+                st.warning("Selecione ao menos um serviço.")
             else:
                 emp_atualizado = aplicar_status_em_lote(
                     emp=emp,
@@ -736,17 +689,11 @@ def renderizar_pagina_gestao_obras() -> None:
                     novo_status=rotulo_para_codigo_celula(st_lote_rot),
                 )
                 repo.salvar_empreendimento(emp_atualizado)
-                st.session_state["obras_versao_matriz"] = (
-                    int(st.session_state.get("obras_versao_matriz", 0)) + 1
-                )
-                st.session_state["obras_feedback"] = "Matriz da torre atualizada em lote."
+                st.session_state["obras_versao_matriz"] = int(st.session_state.get("obras_versao_matriz", 0)) + 1
+                st.session_state["obras_feedback"] = "Torre atualizada."
                 st.rerun()
 
     with st.expander("✏️ Editar células individualmente na tabela", expanded=False):
-        st.caption(
-            "Altere o status de qualquer célula pavimento × serviço diretamente na grade abaixo. "
-            "As alterações são salvas automaticamente."
-        )
         matriz_atual = inicializar_matriz_torre(emp.pavimentos, emp.matriz_status)
         pavs_desc = sorted(emp.pavimentos, key=lambda p: p.ordem, reverse=True)
         linhas_df: List[Dict[str, Any]] = []
@@ -764,15 +711,11 @@ def renderizar_pagina_gestao_obras() -> None:
         df_matriz = pd.DataFrame(linhas_df)
         col_cfg: Dict[str, Any] = {
             "Pavimento": st.column_config.TextColumn("Pavimento", disabled=True),
-            "Avanço (%)": st.column_config.NumberColumn("Avanço (%)", disabled=True, format="%.1f%%"),
+            "Avanço (%)": st.column_config.NumberColumn("Avanço (%)", disabled=True, format="%.0f%%"),
         }
         opcoes_cel = rotulos_status_celula()
         for _, rot_srv, _ in SERVICOS_TORRE:
-            col_cfg[rot_srv] = st.column_config.SelectboxColumn(
-                rot_srv,
-                options=opcoes_cel,
-                required=True,
-            )
+            col_cfg[rot_srv] = st.column_config.SelectboxColumn(rot_srv, options=opcoes_cel, required=True)
 
         versao_mat = int(st.session_state.get("obras_versao_matriz", 0))
         df_editado = st.data_editor(
@@ -803,82 +746,65 @@ def renderizar_pagina_gestao_obras() -> None:
             st.rerun()
 
     # -----------------------------------------------------------------------
-    # SEÇÃO 4 — Central do Mestre (Tabs)
+    # Central do Mestre (Enxuta)
     # -----------------------------------------------------------------------
-    titulo_secao(
-        "Central do Mestre de Obras",
-        "Controle de pendências por andar, carga das equipes, diário de canteiro e exportação.",
-    )
-
+    titulo_secao("Central do Mestre")
     tab_pend, tab_mestres, tab_export = st.tabs(
         [
-            f"🚨 Pendências & Bloqueios ({ind.pendencias_abertas})",
-            "👷 Mestres, Equipes & Diário de Canteiro",
-            "📥 Exportar Excel / Backup",
+            f"🚨 Pendências ({ind.pendencias_abertas})",
+            "👷 Mestre & Diário",
+            "📥 Exportar / Backup",
         ]
     )
 
     with tab_pend:
-        with st.form(f"form_nova_pend_{emp.id}", clear_on_submit=True):
-            st.markdown("**Registrar Nova Pendência / Bloqueio de Campo**")
-            pc1, pc2, pc3, pc4 = st.columns([1.0, 1.1, 0.8, 1.1])
-            p_pav = pc1.selectbox(
-                "Pavimento",
-                options=[p.nome for p in pavs_asc] or ["Geral"],
-            )
-            p_srv = pc2.selectbox(
-                "Serviço",
-                options=[cod for cod, _, _ in SERVICOS_TORRE],
-                format_func=nome_servico_torre,
-            )
-            p_prio = pc3.selectbox("Prioridade", options=list(PRIORIDADES_PENDENCIA), index=1)
-            p_resp = pc4.text_input(
-                "Responsável",
-                value=emp.mestre_nome or emp.engenheiro_responsavel or "",
-            )
+        with st.expander("➕ Nova Pendência", expanded=False):
+            with st.form(f"form_nova_pend_{emp.id}", clear_on_submit=True):
+                pc1, pc2, pc3, pc4 = st.columns([1.0, 1.1, 0.8, 1.1])
+                p_pav = pc1.selectbox("Pavimento", options=[p.nome for p in pavs_asc] or ["Geral"])
+                p_srv = pc2.selectbox(
+                    "Serviço",
+                    options=[cod for cod, _, _ in SERVICOS_TORRE],
+                    format_func=nome_servico_torre,
+                )
+                p_prio = pc3.selectbox("Prioridade", options=list(PRIORIDADES_PENDENCIA), index=1)
+                p_resp = pc4.text_input(
+                    "Responsável",
+                    value=emp.mestre_nome or emp.engenheiro_responsavel or "",
+                )
+                pc5, pc6 = st.columns([1.4, 2.0])
+                p_titulo = pc5.text_input("Título *", placeholder="Ex.: Falta registro na prumada")
+                p_desc = pc6.text_input("Detalhes", placeholder="Ação necessária")
+                marcar_prob = st.checkbox("Marcar célula na torre como 🟥 Problema", value=True)
 
-            pc5, pc6 = st.columns([1.4, 2.0])
-            p_titulo = pc5.text_input(
-                "Título da Pendência *",
-                placeholder="Ex.: Falta registro de gaveta na prumada",
-            )
-            p_desc = pc6.text_input(
-                "Detalhes / Ação necessária",
-                placeholder="Ex.: Cobrar entrega do fornecedor até sexta-feira",
-            )
-            marcar_prob = st.checkbox(
-                "Marcar célula correspondente na torre como 🟥 Problema",
-                value=True,
-            )
-
-            sub_pend = st.form_submit_button("➕ Registrar Pendência", type="primary")
-            if sub_pend:
-                if not p_titulo.strip():
-                    st.warning("Informe o título da pendência.")
-                else:
-                    nova_pend = PendenciaCampo(
-                        id=f"pend_{uuid4().hex[:8]}",
-                        empreendimento_id=emp.id,
-                        pavimento_nome=p_pav,
-                        servico_codigo=p_srv,
-                        titulo=p_titulo.strip(),
-                        descricao=p_desc.strip(),
-                        prioridade=p_prio,
-                        status="Aberta",
-                        responsavel=p_resp.strip(),
-                        criado_em=datetime.now().strftime("%Y-%m-%d %H:%M"),
-                    )
-                    repo.salvar_pendencia(nova_pend, bloquear_celula=marcar_prob)
-                    st.session_state["obras_versao_matriz"] = (
-                        int(st.session_state.get("obras_versao_matriz", 0)) + 1
-                    )
-                    st.session_state["obras_feedback"] = "Pendência registrada."
-                    st.rerun()
+                if st.form_submit_button("➕ Registrar Pendência", type="primary"):
+                    if not p_titulo.strip():
+                        st.warning("Informe o título da pendência.")
+                    else:
+                        nova_pend = PendenciaCampo(
+                            id=f"pend_{uuid4().hex[:8]}",
+                            empreendimento_id=emp.id,
+                            pavimento_nome=p_pav,
+                            servico_codigo=p_srv,
+                            titulo=p_titulo.strip(),
+                            descricao=p_desc.strip(),
+                            prioridade=p_prio,
+                            status="Aberta",
+                            responsavel=p_resp.strip(),
+                            criado_em=datetime.now().strftime("%Y-%m-%d %H:%M"),
+                        )
+                        repo.salvar_pendencia(nova_pend, bloquear_celula=marcar_prob)
+                        st.session_state["obras_versao_matriz"] = (
+                            int(st.session_state.get("obras_versao_matriz", 0)) + 1
+                        )
+                        st.session_state["obras_feedback"] = "Pendência registrada."
+                        st.rerun()
 
         filtro_pend = st.radio(
             "Mostrar pendências",
             options=["Apenas pendentes", "Todas"],
             horizontal=True,
+            label_visibility="collapsed",
             key=f"filtro_pend_{emp.id}",
         )
         pends_exibir = (
@@ -887,11 +813,10 @@ def renderizar_pagina_gestao_obras() -> None:
             else pendencias_obra
         )
         if not pends_exibir:
-            nota("Nenhuma pendência para exibir neste filtro.", "")
+            nota("Nenhuma pendência neste filtro.", "")
         else:
             for pd_item in pends_exibir:
                 prio_icon = {"Crítica": "🔴", "Alta": "🟠", "Normal": "🔵"}.get(pd_item.prioridade, "⚪")
-                st_icon = {"Aberta": "⏳", "Em Tratativa": "🔧", "Resolvida": "✅"}.get(pd_item.status, "•")
                 with st.container(border=True):
                     top_l, top_r = st.columns([2.4, 1.5], vertical_alignment="center")
                     with top_l:
@@ -901,10 +826,6 @@ def renderizar_pagina_gestao_obras() -> None:
                         )
                         if pd_item.descricao:
                             st.caption(pd_item.descricao)
-                        st.caption(
-                            f"{st_icon} Status: **{pd_item.status}** · Prioridade: **{pd_item.prioridade}** · "
-                            f"Resp.: {pd_item.responsavel or 'Não definido'} · Criada em {pd_item.criado_em or '-'}"
-                        )
                     with top_r:
                         ac1, ac2, ac3 = st.columns([1.4, 0.9, 0.6])
                         idx_pst = (
@@ -939,19 +860,43 @@ def renderizar_pagina_gestao_obras() -> None:
                             st.rerun()
 
     with tab_mestres:
-        st.markdown("**Carga de Trabalho por Mestre de Obras (Carteira Completa)**")
+        with st.expander("➕ Registrar Diário de Hoje", expanded=False):
+            with st.form(f"form_diario_{emp.id}", clear_on_submit=True):
+                dc1, dc2, dc3 = st.columns([0.9, 1.1, 1.0])
+                d_data = dc1.date_input("Data", value=date.today())
+                op_m_diario = [emp.mestre_nome] if emp.mestre_nome else []
+                for m in mestres:
+                    if m.nome not in op_m_diario:
+                        op_m_diario.append(m.nome)
+                if not op_m_diario:
+                    op_m_diario = ["Mestre da Obra"]
+                d_mestre = dc2.selectbox("Mestre", options=op_m_diario)
+                d_clima = dc3.selectbox("Clima", options=list(CLIMAS_DIARIO), index=0)
+
+                dc4, dc5, dc6 = st.columns(3)
+                d_ped = dc4.number_input("Pedreiros", min_value=0, max_value=300, value=10, step=1)
+                d_serv = dc5.number_input("Serventes", min_value=0, max_value=300, value=8, step=1)
+                d_emp = dc6.number_input("Empreiteiros", min_value=0, max_value=300, value=6, step=1)
+                d_resumo = st.text_area("Resumo do dia", height=70)
+                if st.form_submit_button("📝 Salvar Diário", type="primary"):
+                    novo_diario = RegistroDiarioMestre(
+                        id=f"diario_{uuid4().hex[:8]}",
+                        empreendimento_id=emp.id,
+                        data_registro=d_data.isoformat(),
+                        mestre_nome=d_mestre,
+                        clima=d_clima,
+                        qtd_pedreiros=int(d_ped),
+                        qtd_serventes=int(d_serv),
+                        qtd_empreiteiros=int(d_emp),
+                        resumo_atividades=d_resumo.strip(),
+                    )
+                    repo.salvar_diario(novo_diario)
+                    st.session_state["obras_feedback"] = "Diário registrado."
+                    st.rerun()
+
         if resumo.carga_por_mestre:
             tabela(
-                [
-                    "Mestre de Obras",
-                    "Obras Ativas",
-                    "Frentes 🟦 Com Mestre",
-                    "Vistorias 🟨",
-                    "Bloqueios 🟥",
-                    "Pendências Abertas",
-                    "Efetivo (Últ. Diário)",
-                    "Empreendimentos",
-                ],
+                ["Mestre", "Obras Ativas", "🟦 Com Mestre", "🟨 Vistoria", "🟥 Bloq.", "Efetivo"],
                 [
                     [
                         rm.mestre_nome,
@@ -959,77 +904,28 @@ def renderizar_pagina_gestao_obras() -> None:
                         str(rm.frentes_com_mestre),
                         str(rm.frentes_aguardando_vistoria),
                         str(rm.frentes_com_problema),
-                        str(rm.pendencias_abertas),
                         str(rm.efetivo_ultimo_registro),
-                        ", ".join(rm.nomes_obras) or "-",
                     ]
                     for rm in resumo.carga_por_mestre
                 ],
             )
-        else:
-            nota("Nenhum mestre vinculado aos empreendimentos ainda.", "")
-
-        st.write("")
-        with st.form(f"form_diario_{emp.id}", clear_on_submit=True):
-            st.markdown(f"**📋 Registrar Diário do Mestre — {emp.nome}**")
-            dc1, dc2, dc3 = st.columns([0.9, 1.1, 1.0])
-            d_data = dc1.date_input("Data", value=date.today())
-            op_m_diario = [emp.mestre_nome] if emp.mestre_nome else []
-            for m in mestres:
-                if m.nome not in op_m_diario:
-                    op_m_diario.append(m.nome)
-            if not op_m_diario:
-                op_m_diario = ["Mestre da Obra"]
-            d_mestre = dc2.selectbox("Mestre Responsável", options=op_m_diario)
-            d_clima = dc3.selectbox("Clima", options=list(CLIMAS_DIARIO), index=0)
-
-            dc4, dc5, dc6 = st.columns(3)
-            d_ped = dc4.number_input("Pedreiros / Oficiais", min_value=0, max_value=300, value=10, step=1)
-            d_serv = dc5.number_input("Serventes / Ajudantes", min_value=0, max_value=300, value=8, step=1)
-            d_emp = dc6.number_input("Empreiteiros / Instalações", min_value=0, max_value=300, value=6, step=1)
-
-            d_resumo = st.text_area(
-                "Resumo das frentes atacadas e ocorrências do dia",
-                placeholder="Ex.: Alvenaria 6º pav., prumada elétrica 4º pav., recebimento de argamassa.",
-                height=80,
-            )
-            if st.form_submit_button("📝 Salvar Registro Diário", type="primary"):
-                novo_diario = RegistroDiarioMestre(
-                    id=f"diario_{uuid4().hex[:8]}",
-                    empreendimento_id=emp.id,
-                    data_registro=d_data.isoformat(),
-                    mestre_nome=d_mestre,
-                    clima=d_clima,
-                    qtd_pedreiros=int(d_ped),
-                    qtd_serventes=int(d_serv),
-                    qtd_empreiteiros=int(d_emp),
-                    resumo_atividades=d_resumo.strip(),
-                )
-                repo.salvar_diario(novo_diario)
-                st.session_state["obras_feedback"] = "Diário de canteiro registrado."
-                st.rerun()
 
         diarios_obra = [d for d in todos_diarios if d.empreendimento_id == emp.id]
-        st.markdown("**Histórico Recente de Diário de Canteiro**")
         if diarios_obra:
+            st.write("")
             tabela(
-                ["Data", "Mestre", "Clima", "Pedreiros", "Serventes", "Empreiteiros", "Total Efetivo", "Resumo"],
+                ["Data", "Mestre", "Clima", "Efetivo Total", "Resumo"],
                 [
                     [
                         d.data_registro,
                         d.mestre_nome,
                         d.clima,
-                        str(d.qtd_pedreiros),
-                        str(d.qtd_serventes),
-                        str(d.qtd_empreiteiros),
                         str(d.qtd_pedreiros + d.qtd_serventes + d.qtd_empreiteiros),
                         d.resumo_atividades or "-",
                     ]
-                    for d in diarios_obra[:15]
+                    for d in diarios_obra[:10]
                 ],
             )
-        else:
-            nota("Ainda não há registros diários para este empreendimento.", "")
 
     with tab_export:
         abas_xlsx = montar_abas_xlsx_obras(
@@ -1041,7 +937,7 @@ def renderizar_pagina_gestao_obras() -> None:
         )
         xlsx_bytes = gerar_xlsx_bytes(abas_xlsx)
         st.download_button(
-            "📥 Baixar Relatório Gerencial de Obras (.xlsx — Carteira, Matriz da Torre e Pendências)",
+            "📥 Baixar Planilha (.xlsx)",
             data=xlsx_bytes,
             file_name=f"GESTAO_OBRAS_{emp.id}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1053,7 +949,7 @@ def renderizar_pagina_gestao_obras() -> None:
         st.write("")
         backup_json = repo.exportar_backup_json()
         st.download_button(
-            "💾 Baixar Backup Completo (.json)",
+            "💾 Baixar Backup (.json)",
             data=backup_json.encode("utf-8"),
             file_name="backup_gestao_obras.json",
             mime="application/json",
@@ -1064,51 +960,21 @@ def renderizar_pagina_gestao_obras() -> None:
         st.divider()
         col_imp, col_demo = st.columns([1.4, 1.0], gap="large")
         with col_imp:
-            arquivo_up = st.file_uploader(
-                "📤 Restaurar Backup (.json)",
-                type=["json"],
-                key="obras_upload_backup",
-            )
+            arquivo_up = st.file_uploader("📤 Restaurar Backup (.json)", type=["json"], key="obras_upload_backup")
             if arquivo_up is not None and st.button(
-                "Importar Backup JSON",
-                width="stretch",
-                key="btn_importar_backup_json",
+                "Importar Backup JSON", width="stretch", key="btn_importar_backup_json"
             ):
                 conteudo_str = arquivo_up.getvalue().decode("utf-8", errors="replace")
                 qtd_imp, erros_imp = repo.importar_backup_json(conteudo_str)
                 if erros_imp:
                     st.warning(f"Importados {qtd_imp} registro(s) com avisos: {'; '.join(erros_imp)}")
                 else:
-                    st.session_state["obras_feedback"] = f"Backup restaurado: {qtd_imp} registro(s) importado(s)."
-                st.session_state["obras_versao_matriz"] = (
-                    int(st.session_state.get("obras_versao_matriz", 0)) + 1
-                )
+                    st.session_state["obras_feedback"] = f"Backup restaurado: {qtd_imp} registro(s)."
+                st.session_state["obras_versao_matriz"] = int(st.session_state.get("obras_versao_matriz", 0)) + 1
                 st.rerun()
-
         with col_demo:
-            st.markdown("**Manutenção**")
             if st.button("🔄 Restaurar Obras de Exemplo", width="stretch", key="btn_restaurar_demo"):
                 repo.restaurar_exemplos_demo()
-                st.session_state["obras_versao_matriz"] = (
-                    int(st.session_state.get("obras_versao_matriz", 0)) + 1
-                )
-                st.session_state["obras_feedback"] = "Exemplos de demonstração restaurados."
-                st.rerun()
-
-            confirmar_del = st.checkbox(
-                f"Confirmo a exclusão de '{emp.nome}'",
-                key=f"chk_del_{emp.id}",
-            )
-            if st.button(
-                "🗑️ Excluir Empreendimento Atual",
-                disabled=not confirmar_del,
-                width="stretch",
-                key=f"btn_del_emp_{emp.id}",
-            ):
-                repo.remover_empreendimento(emp.id)
-                st.session_state.pop("obras_emp_foco_id", None)
-                st.session_state["obras_versao_matriz"] = (
-                    int(st.session_state.get("obras_versao_matriz", 0)) + 1
-                )
-                st.session_state["obras_feedback"] = f"Empreendimento '{emp.nome}' removido."
+                st.session_state["obras_versao_matriz"] = int(st.session_state.get("obras_versao_matriz", 0)) + 1
+                st.session_state["obras_feedback"] = "Exemplos restaurados."
                 st.rerun()
