@@ -59,6 +59,18 @@ CONTRATOS = {
     },
     "services.aproveitamento": {"calcular_aproveitamento": ["ent"]},
     "services.payback": {"calcular_payback": ["e"], "sensibilidade_payback": ["e"]},
+    "services.obras_engine": {
+        "gerar_pavimentos_padrao_obra": ["num_subsolos", "incluir_terreo", "num_pav_tipo", "incluir_atico"],
+        "inicializar_matriz_torre": ["pavimentos", "matriz_existente"],
+        "criar_empreendimento_de_viabilidade": ["nome", "entrada", "indices", "quadro", "fin_cron"],
+        "aplicar_status_em_lote": ["emp", "servicos_codigos", "ordem_inicial", "ordem_final", "novo_status"],
+        "calcular_indicadores_obra": ["emp", "pendencias"],
+        "calcular_resumo_carteira": ["empreendimentos", "mestres", "pendencias", "diarios"],
+        "montar_abas_xlsx_obras": ["empreendimentos", "mestres", "pendencias", "diarios"],
+    },
+    "services.obras_repository": {
+        "ObrasRepository": ["db_path"],
+    },
     "services.excel_exporter": {"gerar_xlsx_bytes": ["abas"], "familia_tipologia": ["texto"]},
     "services.geocoder": {"geocodificar_endereco_sp": ["endereco_ou_cep"]},
     "domain.zoning_rules": {"obter_parametros_zoneamento": ["sigla_bruta"]},

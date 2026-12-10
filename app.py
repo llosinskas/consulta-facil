@@ -73,6 +73,7 @@ def _limpar_estado_do_terreno() -> None:
     st.session_state.pop("viab_df_pavimentos", None)
     st.session_state.pop("viab_ultima_assinatura_fa", None)
     st.session_state.pop("viab_tipologias_assinatura", None)
+    st.session_state.pop("estudo_viabilidade_atual", None)
 
 
 def _atualizar_vizinhos(client: Optional[GeoSampaWFSClient], progresso=None) -> None:

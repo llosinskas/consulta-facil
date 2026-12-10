@@ -46,6 +46,8 @@ from services.financeiro_cronograma_engine import (
     calcular_retorno_financeiro_e_cronograma,
     estimar_prazo_obra_meses,
 )
+from services.obras_engine import criar_empreendimento_de_viabilidade
+from services.obras_repository import ObrasRepository
 from services.quadro_areas_engine import (
     PCT_CIRC_COMPUTAVEL_PADRAO,
     PCT_CIRC_NAO_COMPUTAVEL_PADRAO,
@@ -1684,6 +1686,15 @@ def renderizar_estudo_completo_planilha(resultado: ResultadoTerreno) -> None:
         prazo_obra_override_meses=int(prazo_obra_in),
     )
 
+    st.session_state["estudo_viabilidade_atual"] = {
+        "nome": nome_empreendimento,
+        "entrada": entrada,
+        "indices": indices,
+        "quadro": quadro,
+        "fin_cron": fin_cron,
+        "sistema_construtivo": sistema_construtivo,
+    }
+
     for n_fin in fin_cron.notas:
         nota(n_fin, "info")
 
@@ -1959,6 +1970,46 @@ def renderizar_estudo_completo_planilha(resultado: ResultadoTerreno) -> None:
         width="stretch",
         key="btn_download_xlsx_completo",
     )
+
+    with st.container(border=True):
+        c_ob1, c_ob2 = st.columns([2.2, 1.0], vertical_alignment="center")
+        with c_ob1:
+            st.markdown("**🏗️ Enviar para a Gestão de Obras e Mestre**")
+            st.caption(
+                "Leva os pavimentos, área construída, orçamento e prazo deste estudo diretamente para a "
+                "Matriz Visual da Torre por Pavimento."
+            )
+            if st.button(
+                "🏗️ Enviar / Atualizar este Empreendimento na Gestão de Obras e Mestre",
+                width="stretch",
+                key="btn_enviar_gestao_obras",
+            ):
+                repo_obras = ObrasRepository()
+                sqls_txt = " + ".join(entrada.sqls) if entrada.sqls else ""
+                existente = repo_obras.buscar_por_sql_ou_nome(sqls=sqls_txt, nome=nome_empreendimento)
+                emp_obra = criar_empreendimento_de_viabilidade(
+                    nome=nome_empreendimento,
+                    entrada=entrada,
+                    indices=indices,
+                    quadro=quadro,
+                    fin_cron=fin_cron,
+                    sistema_construtivo=sistema_construtivo,
+                    emp_existente=existente,
+                )
+                repo_obras.salvar_empreendimento(emp_obra)
+                st.session_state["obras_emp_foco_id"] = emp_obra.id
+                st.session_state["obras_versao_matriz"] = (
+                    int(st.session_state.get("obras_versao_matriz", 0)) + 1
+                )
+                st.success(
+                    f"Empreendimento '{emp_obra.nome}' salvo na Gestão de Obras com {len(emp_obra.pavimentos)} pavimentos."
+                )
+        with c_ob2:
+            st.page_link(
+                "pages/3_Gestao_Obras.py",
+                label="Abrir Gestão de Obras e Mestre →",
+                icon="🏗️",
+            )
 
     # -----------------------------------------------------------------------
     # ETAPA 16: Volume aproximado do edifício no mapa (3D)

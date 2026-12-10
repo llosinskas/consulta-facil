@@ -21,6 +21,9 @@ TAB_COLORS: Dict[str, str] = {
     "FINANCEIRO": "FF059669",   # Verde Esmeralda
     "CRONOGRAMA": "FFD97706",   # Âmbar / Laranja
     "ELÉTRICA": "FFEAB308",     # Ouro / Amarelo Elétrico
+    "CARTEIRA OBRAS": "FF1E40AF",    # Azul Real
+    "MATRIZ TORRE": "FF0F766E",      # Teal Escuro
+    "PENDÊNCIAS MESTRE": "FFB91C1C", # Vermelho Terracota
 }
 
 # Índices de estilo (cellXfs em xl/styles.xml)
@@ -310,6 +313,9 @@ _HEADER_FIRST_CELLS = {
     "GRUPO",
     "ORDEM",
     "PERÍODO",
+    "OBRA / EMPREENDIMENTO",
+    "MESTRE DE OBRAS",
+    "DATA REGISTRO",
 }
 
 _TOTAL_KEYWORDS = (
